@@ -31,6 +31,7 @@ import City.Templates as Templates exposing (CityPreset(..), Template)
 import City.Types exposing (CityGrid, CityRoom, LotCoord, LotElement, RoomConnection(..), RoomRole(..), ViewMode(..), hashLdrawText)
 import Dict
 import EmbeddedParts
+import Game.Gamepad as Gamepad
 import Game.PartLoading as PartLoading
 import Game.Ports as GamePorts
 import Html exposing (Html)
@@ -44,7 +45,7 @@ import LDraw.Resolve as Resolve exposing (PartCache, ResolverConfig)
 import LDraw.Writer as Writer
 import Pages.Build as Build
 import Pages.CityView as CityView exposing (CityMenuModal(..))
-import Pages.MainMenu as MainMenu exposing (PreviewSource(..), SavedCitySummary)
+import Pages.MainMenu as MainMenu exposing (MenuFocus(..), PreviewSource(..), SavedCitySummary)
 import Ports
 import Render.Camera as Camera exposing (Camera, Navigation(..))
 import Task
@@ -116,6 +117,10 @@ type alias Model =
     , ldrawFallbackBase : String
     , supportsPointerEvents : Bool
     , baseUrl : String
+    , gamepad : Gamepad.Pad
+    , menuFocus : MenuFocus
+    , templateCursor : Int
+    , modalCursor : Int
     }
 
 
@@ -187,6 +192,7 @@ type Msg
     | ToggleLanguage
     | ToggleMute
     | BuildMsg Build.Msg
+    | GamepadUpdated Gamepad.State
 
 
 {-| Elm program entry point.
@@ -357,6 +363,15 @@ init flags =
             , ldrawFallbackBase = flags.ldrawFallbackBase
             , supportsPointerEvents = flags.supportsPointerEvents
             , baseUrl = flags.baseUrl
+            , gamepad = Gamepad.init
+            , menuFocus =
+                if decodedSaved /= Nothing then
+                    FocusContinue
+
+                else
+                    FocusStartNew
+            , templateCursor = 0
+            , modalCursor = 0
             }
 
         ( refreshed, fetchCmd ) =
@@ -489,13 +504,19 @@ update msg model =
                 nextCopiedTimer =
                     max 0 (model.shareCopiedTimer - dt)
 
-                nextCam =
+                pad =
+                    Gamepad.state model.gamepad
+
+                xboxActive =
+                    Gamepad.isConnected model.gamepad
+
+                nextCam0 =
                     if model.viewMode == CityPage && model.camera.navigation == Walk then
                         let
                             speed =
                                 Camera.walkSpeed model.camera * dt
 
-                            fwd =
+                            keyFwd =
                                 (if model.heldKeys.w then
                                     1
 
@@ -509,7 +530,7 @@ update msg model =
                                         0
                                       )
 
-                            strafe =
+                            keyStrafe =
                                 (if model.heldKeys.d then
                                     1
 
@@ -522,9 +543,29 @@ update msg model =
                                        else
                                         0
                                       )
+
+                            padFwd =
+                                if xboxActive && abs pad.leftY >= 0.05 then
+                                    -pad.leftY
+
+                                else
+                                    0
+
+                            padStrafe =
+                                if xboxActive && abs pad.leftX >= 0.05 then
+                                    pad.leftX
+
+                                else
+                                    0
+
+                            fwd =
+                                clamp -1.0 1.0 (toFloat keyFwd + padFwd)
+
+                            strafe =
+                                clamp -1.0 1.0 (toFloat keyStrafe + padStrafe)
                         in
-                        if fwd /= 0 || strafe /= 0 then
-                            Camera.moveBy { forward = toFloat fwd * speed, right = toFloat strafe * speed, up = 0 } model.camera
+                        if abs fwd > 0.01 || abs strafe > 0.01 then
+                            Camera.moveBy { forward = fwd * speed, right = strafe * speed, up = 0 } model.camera
 
                         else
                             model.camera
@@ -532,8 +573,44 @@ update msg model =
                     else
                         model.camera
 
+                nextCam =
+                    if model.viewMode == CityPage && xboxActive && model.openModal == NoModal then
+                        let
+                            orbited =
+                                if abs pad.rightX >= 0.05 || abs pad.rightY >= 0.05 then
+                                    let
+                                        yaw =
+                                            pad.rightX * dt * 2.2
+
+                                        pitch =
+                                            -pad.rightY * dt * 1.6
+                                    in
+                                    if nextCam0.navigation == Walk then
+                                        Camera.lookAround yaw pitch nextCam0
+
+                                    else
+                                        Camera.orbitBy yaw pitch nextCam0
+
+                                else
+                                    nextCam0
+
+                            zoomDelta =
+                                (pad.rt - pad.lt) * dt * 1.5
+                        in
+                        if abs zoomDelta > 0.01 && nextCam0.navigation /= Walk then
+                            Camera.zoomByRatio (max 0.5 (1.0 - zoomDelta)) orbited
+
+                        else
+                            orbited
+
+                    else
+                        nextCam0
+
                 nextMenuCam =
-                    if model.viewMode == MainMenuPage && not model.menuDragging then
+                    if model.viewMode == MainMenuPage && xboxActive && (abs pad.rightX >= 0.05 || abs pad.rightY >= 0.05) then
+                        Camera.orbitBy (pad.rightX * dt * 2.2) (-pad.rightY * dt * 1.6) model.menuCamera
+
+                    else if model.viewMode == MainMenuPage && not model.menuDragging then
                         let
                             mc =
                                 model.menuCamera
@@ -542,6 +619,14 @@ update msg model =
 
                     else
                         model.menuCamera
+
+                nextBuilder =
+                    case ( model.viewMode, model.builder ) of
+                        ( LotEditorPage, Just build ) ->
+                            Just (Build.tickGamepad dt pad build)
+
+                        _ ->
+                            model.builder
             in
             ( { model
                 | time = model.time + dt
@@ -549,6 +634,7 @@ update msg model =
                 , shareCopiedTimer = nextCopiedTimer
                 , camera = nextCam
                 , menuCamera = nextMenuCam
+                , builder = nextBuilder
               }
             , Cmd.none
             )
@@ -1493,44 +1579,437 @@ update msg model =
                         ( nextBuild, buildCmd, outcome ) =
                             Build.update bMsg build
                     in
-                    case outcome of
-                        Build.Stay ->
-                            ( { model | builder = Just nextBuild }, Cmd.map BuildMsg buildCmd )
-
-                        Build.Cancelled ->
-                            ( { model | viewMode = CityPage, builder = Nothing }, Cmd.none )
-
-                        Build.Saved saved ->
-                            let
-                                ts =
-                                    model.timestampCounter + 1
-
-                                ldrawStr =
-                                    Writer.writeDocument saved.document
-
-                                nextEl : LotElement
-                                nextEl =
-                                    { id = "lot-" ++ String.fromInt saved.coord.row ++ "-" ++ String.fromInt saved.coord.col ++ "-" ++ String.fromInt ts
-                                    , name = saved.name
-                                    , category = Stats.inferCategory saved.document saved.heightPlates
-                                    , ldrawText = ldrawStr
-                                    , document = saved.document
-                                    , contentHash = hashLdrawText ldrawStr
-                                    , templateId = saved.templateId
-                                    , rotation = 0
-                                    , updatedAt = ts
-                                    , updatedBy = model.room.myName
-                                    , partCount = saved.partCount
-                                    , heightPlates = saved.heightPlates
-                                    }
-
-                                ( afterLot, lotCmd ) =
-                                    applyLocalLotChange saved.coord (Just nextEl) { model | viewMode = CityPage, builder = Nothing, timestampCounter = ts } "save"
-                            in
-                            ( afterLot, Cmd.batch [ Cmd.map BuildMsg buildCmd, lotCmd ] )
+                    applyBuildOutcome nextBuild buildCmd outcome model
 
                 Nothing ->
                     ( model, Cmd.none )
+
+        GamepadUpdated raw ->
+            handleGamepadUpdate raw model
+
+
+applyBuildOutcome : Build.Model -> Cmd Build.Msg -> Build.Outcome -> Model -> ( Model, Cmd Msg )
+applyBuildOutcome nextBuild buildCmd outcome model =
+    case outcome of
+        Build.Stay ->
+            ( { model | builder = Just nextBuild }, Cmd.map BuildMsg buildCmd )
+
+        Build.Cancelled ->
+            ( { model | viewMode = CityPage, builder = Nothing }, Cmd.none )
+
+        Build.Saved saved ->
+            let
+                ts =
+                    model.timestampCounter + 1
+
+                ldrawStr =
+                    Writer.writeDocument saved.document
+
+                nextEl : LotElement
+                nextEl =
+                    { id = "lot-" ++ String.fromInt saved.coord.row ++ "-" ++ String.fromInt saved.coord.col ++ "-" ++ String.fromInt ts
+                    , name = saved.name
+                    , category = Stats.inferCategory saved.document saved.heightPlates
+                    , ldrawText = ldrawStr
+                    , document = saved.document
+                    , contentHash = hashLdrawText ldrawStr
+                    , templateId = saved.templateId
+                    , rotation = 0
+                    , updatedAt = ts
+                    , updatedBy = model.room.myName
+                    , partCount = saved.partCount
+                    , heightPlates = saved.heightPlates
+                    }
+
+                ( afterLot, lotCmd ) =
+                    applyLocalLotChange saved.coord (Just nextEl) { model | viewMode = CityPage, builder = Nothing, timestampCounter = ts } "save"
+            in
+            ( afterLot, Cmd.batch [ Cmd.map BuildMsg buildCmd, lotCmd ] )
+
+
+handleGamepadUpdate : Gamepad.State -> Model -> ( Model, Cmd Msg )
+handleGamepadUpdate raw model =
+    if raw.slot /= 0 then
+        ( model, Cmd.none )
+
+    else
+        let
+            ( nextPad, edges ) =
+                Gamepad.update raw model.gamepad
+
+            xbox =
+                Gamepad.isConnected nextPad
+
+            m1 =
+                { model | gamepad = nextPad }
+
+            nextCycle options current =
+                case options of
+                    [] ->
+                        current
+
+                    first :: _ ->
+                        let
+                            findNext list =
+                                case list of
+                                    x :: y :: _ ->
+                                        if x == current then
+                                            y
+
+                                        else
+                                            findNext (List.drop 1 list)
+
+                                    _ ->
+                                        first
+                        in
+                        findNext options
+        in
+        case ( m1.viewMode, m1.builder ) of
+            ( LotEditorPage, Just build ) ->
+                let
+                    synced =
+                        Build.setXboxConnected xbox build
+
+                    ( nextBuild, buildCmd, outcome ) =
+                        Build.handleGamepad (Gamepad.state nextPad) edges synced
+                in
+                applyBuildOutcome nextBuild buildCmd outcome m1
+
+            ( MainMenuPage, _ ) ->
+                let
+                    focusOrder =
+                        (if m1.savedCity /= Nothing then
+                            [ FocusContinue, FocusPreviewToggle ]
+
+                         else
+                            []
+                        )
+                            ++ [ FocusGridSize, FocusPreset, FocusStartNew, FocusImportJson, FocusCollabAction, FocusLanguage, FocusMute ]
+
+                    stepFocus dir m =
+                        let
+                            ordered =
+                                if dir >= 0 then
+                                    focusOrder
+
+                                else
+                                    List.reverse focusOrder
+                        in
+                        ( { m | menuFocus = nextCycle ordered m.menuFocus }, Cmd.none )
+
+                    activateFocus m =
+                        case m.menuFocus of
+                            FocusContinue ->
+                                update ContinueSavedCity m
+
+                            FocusPreviewToggle ->
+                                let
+                                    nextSrc =
+                                        if m.menuPreviewSource == PreviewSaved then
+                                            PreviewNew
+
+                                        else
+                                            PreviewSaved
+                                in
+                                update (MenuSetPreviewSource nextSrc) m
+
+                            FocusGridSize ->
+                                update (MenuPickGridSize (nextCycle [ 4, 5, 6, 8 ] m.menuGridSize)) m
+
+                            FocusPreset ->
+                                update (MenuPickPreset (nextCycle Templates.allPresets m.menuPreset)) m
+
+                            FocusStartNew ->
+                                update StartNewCity m
+
+                            FocusImportJson ->
+                                update RequestImportJson m
+
+                            FocusCollabAction ->
+                                if m.room.role == LocalSolo then
+                                    update MenuHostRoom m
+
+                                else if m.room.status == Disconnected then
+                                    update MenuHostRoom m
+
+                                else
+                                    update EnterRoomCity m
+
+                            FocusLanguage ->
+                                update ToggleLanguage m
+
+                            FocusMute ->
+                                update ToggleMute m
+                in
+                if edges.back then
+                    update ToggleMute m1
+
+                else if edges.start then
+                    if m1.savedCity /= Nothing then
+                        update ContinueSavedCity m1
+
+                    else
+                        update StartNewCity m1
+
+                else if edges.x then
+                    if m1.room.role /= LocalSolo && m1.room.status /= Disconnected then
+                        update CopyRoomLink m1
+
+                    else
+                        update StartNewCity m1
+
+                else if edges.y then
+                    if m1.room.role == LocalSolo || m1.room.status == Disconnected then
+                        update MenuHostRoom m1
+
+                    else
+                        update EnterRoomCity m1
+
+                else if edges.b && m1.room.role /= LocalSolo then
+                    update LeaveRoom m1
+
+                else if edges.lb || edges.rb then
+                    if m1.savedCity /= Nothing then
+                        let
+                            nextSrc =
+                                if m1.menuPreviewSource == PreviewSaved then
+                                    PreviewNew
+
+                                else
+                                    PreviewSaved
+                        in
+                        update (MenuSetPreviewSource nextSrc) m1
+
+                    else
+                        let
+                            orderedPresets =
+                                if edges.rb then
+                                    Templates.allPresets
+
+                                else
+                                    List.reverse Templates.allPresets
+                        in
+                        update (MenuPickPreset (nextCycle orderedPresets m1.menuPreset)) m1
+
+                else if Gamepad.navLeft edges || Gamepad.navUp edges then
+                    stepFocus -1 m1
+
+                else if Gamepad.navRight edges || Gamepad.navDown edges then
+                    stepFocus 1 m1
+
+                else if edges.a then
+                    activateFocus m1
+
+                else
+                    ( m1, Cmd.none )
+
+            _ ->
+                case m1.openModal of
+                    CityView.NoModal ->
+                        if m1.showLotTemplates then
+                            let
+                                totalTmpl =
+                                    max 1 (List.length Templates.all)
+                            in
+                            if edges.b || edges.x then
+                                update ToggleLotTemplates m1
+
+                            else if Gamepad.navLeft edges || Gamepad.navUp edges then
+                                ( { m1 | templateCursor = modBy totalTmpl (m1.templateCursor - 1) }, Cmd.none )
+
+                            else if Gamepad.navRight edges || Gamepad.navDown edges then
+                                ( { m1 | templateCursor = modBy totalTmpl (m1.templateCursor + 1) }, Cmd.none )
+
+                            else if edges.a then
+                                case Templates.all |> List.drop (modBy totalTmpl m1.templateCursor) |> List.head of
+                                    Just tmpl ->
+                                        update (StampTemplate tmpl) { m1 | showLotTemplates = False }
+
+                                    Nothing ->
+                                        ( m1, Cmd.none )
+
+                            else
+                                ( m1, Cmd.none )
+
+                        else if edges.start then
+                            update (ToggleModal CityFileModal) { m1 | modalCursor = 0 }
+
+                        else if edges.back then
+                            update ReturnToMainMenu m1
+
+                        else if edges.l3 then
+                            update ToggleMute m1
+
+                        else if edges.r3 then
+                            update GlobeReset m1
+
+                        else if edges.lb || edges.rb then
+                            let
+                                curMode =
+                                    if m1.camera.navigation == Walk then
+                                        CityView.WalkMode
+
+                                    else if Render.isTopDownCamera m1.camera then
+                                        CityView.TopDownMode
+
+                                    else
+                                        CityView.OrbitMode
+
+                                order =
+                                    if edges.rb then
+                                        [ CityView.OrbitMode, CityView.WalkMode, CityView.TopDownMode ]
+
+                                    else
+                                        [ CityView.TopDownMode, CityView.WalkMode, CityView.OrbitMode ]
+                            in
+                            update (SetCameraMode (nextCycle order curMode)) m1
+
+                        else if edges.b then
+                            if m1.camera.navigation == Walk then
+                                update (SetCameraMode CityView.OrbitMode) m1
+
+                            else if m1.selectedLot /= Nothing then
+                                update DeselectLot m1
+
+                            else
+                                ( m1, Cmd.none )
+
+                        else if edges.a then
+                            let
+                                ensured =
+                                    case m1.selectedLot of
+                                        Just _ ->
+                                            m1
+
+                                        Nothing ->
+                                            { m1 | selectedLot = defaultLotSelection m1.city }
+                            in
+                            update EditSelectedLot ensured
+
+                        else if edges.y then
+                            update RotateSelectedLot m1
+
+                        else if edges.x then
+                            let
+                                ensured =
+                                    case m1.selectedLot of
+                                        Just _ ->
+                                            m1
+
+                                        Nothing ->
+                                            { m1 | selectedLot = defaultLotSelection m1.city }
+                            in
+                            update ToggleLotTemplates { ensured | templateCursor = 0 }
+
+                        else
+                            let
+                                dCol =
+                                    if edges.dpadLeft || (m1.camera.navigation /= Walk && edges.stickLeft) then
+                                        -1
+
+                                    else if edges.dpadRight || (m1.camera.navigation /= Walk && edges.stickRight) then
+                                        1
+
+                                    else
+                                        0
+
+                                dRow =
+                                    if edges.dpadUp || (m1.camera.navigation /= Walk && edges.stickUp) then
+                                        -1
+
+                                    else if edges.dpadDown || (m1.camera.navigation /= Walk && edges.stickDown) then
+                                        1
+
+                                    else
+                                        0
+                            in
+                            if dCol /= 0 || dRow /= 0 then
+                                let
+                                    cur =
+                                        Maybe.withDefault (LotCoord 0 0) m1.selectedLot
+
+                                    nextCoord =
+                                        LotCoord
+                                            (modBy (max 1 m1.city.rows) (cur.row + dRow))
+                                            (modBy (max 1 m1.city.cols) (cur.col + dCol))
+                                in
+                                ( { m1 | selectedLot = Just nextCoord, showLotTemplates = False }
+                                , Ports.sendLotFocus (Persistence.encodeLotFocus (Just nextCoord))
+                                )
+
+                            else
+                                ( m1, Cmd.none )
+
+                    modalTab ->
+                        let
+                            itemCount =
+                                if modalTab == CityFileModal then
+                                    5
+
+                                else
+                                    2
+                        in
+                        if edges.b then
+                            update (ToggleModal NoModal) m1
+
+                        else if edges.lb || edges.rb then
+                            let
+                                nextTab =
+                                    if modalTab == CityFileModal then
+                                        CollabModal
+
+                                    else
+                                        CityFileModal
+                            in
+                            update (ToggleModal nextTab) { m1 | modalCursor = 0 }
+
+                        else if Gamepad.navLeft edges || Gamepad.navUp edges then
+                            ( { m1 | modalCursor = modBy itemCount (m1.modalCursor - 1) }, Cmd.none )
+
+                        else if Gamepad.navRight edges || Gamepad.navDown edges then
+                            ( { m1 | modalCursor = modBy itemCount (m1.modalCursor + 1) }, Cmd.none )
+
+                        else if edges.a then
+                            let
+                                idx =
+                                    modBy itemCount m1.modalCursor
+                            in
+                            if modalTab == CityFileModal then
+                                case idx of
+                                    0 ->
+                                        update LoadStarterCity m1
+
+                                    1 ->
+                                        update NewEmptyCity m1
+
+                                    2 ->
+                                        update ExportMpd m1
+
+                                    3 ->
+                                        update ExportJson m1
+
+                                    _ ->
+                                        update RequestImportJson m1
+
+                            else if m1.room.role /= LocalSolo then
+                                if idx == 0 then
+                                    if m1.room.status == Disconnected then
+                                        update HostRoom m1
+
+                                    else
+                                        update CopyRoomLink m1
+
+                                else
+                                    update LeaveRoom m1
+
+                            else if idx == 0 then
+                                update HostRoom m1
+
+                            else
+                                update JoinRoom m1
+
+                        else
+                            ( m1, Cmd.none )
 
 
 applyLanguageChange : Language -> Model -> ( Model, Cmd Msg )
@@ -1620,7 +2099,7 @@ openEditorForLot coord model =
                 coord
                 initial
     in
-    ( { model | viewMode = LotEditorPage, builder = Just buildModel }
+    ( { model | viewMode = LotEditorPage, builder = Just (Build.setXboxConnected (Gamepad.isConnected model.gamepad) buildModel) }
     , Cmd.batch [ Cmd.map BuildMsg buildCmd, Ports.sendLotFocus (Persistence.encodeLotFocus (Just coord)) ]
     )
 
@@ -1759,6 +2238,8 @@ view model =
                 , baseUrl = model.baseUrl
                 , shareCopiedNotice = model.shareCopiedTimer > 0
                 , toast = Maybe.map Tuple.first model.toast
+                , xboxConnected = Gamepad.isConnected model.gamepad
+                , xboxFocus = Just model.menuFocus
                 }
                 { onSetLanguage = SetLanguage
                 , onToggleMute = ToggleMute
@@ -1783,7 +2264,7 @@ view model =
                 }
 
         ( LotEditorPage, Just build ) ->
-            Html.map BuildMsg (Build.view build)
+            Html.map BuildMsg (Build.view (Build.setXboxConnected (Gamepad.isConnected model.gamepad) build))
 
         _ ->
             CityView.viewCity
@@ -1805,6 +2286,9 @@ view model =
                 , time = model.time
                 , width = model.viewportWidth
                 , height = model.viewportHeight
+                , xboxConnected = Gamepad.isConnected model.gamepad
+                , templateCursor = model.templateCursor
+                , modalCursor = model.modalCursor
                 , actions =
                     { onOpenMainMenu = ReturnToMainMenu
                     , onCityNameChanged = CityNameChanged
@@ -1852,6 +2336,7 @@ subscriptions model =
     Sub.batch
         [ GamePorts.viewportResized ViewportResized
         , GamePorts.hashChanged HashChanged
+        , GamePorts.gamepadState GamepadUpdated
         , Browser.Events.onAnimationFrameDelta AnimationTick
         , Ports.cityRoomStateChanged RoomStateChanged
         , Ports.cityRemoteSnapshot RemoteSnapshotReceived

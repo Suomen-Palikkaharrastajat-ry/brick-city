@@ -132,6 +132,8 @@ baseViewData =
     , baseUrl = "https://kaupunki.palikkaharrastajat.fi/"
     , shareCopiedNotice = False
     , toast = Nothing
+    , xboxConnected = False
+    , xboxFocus = Nothing
     }
 
 

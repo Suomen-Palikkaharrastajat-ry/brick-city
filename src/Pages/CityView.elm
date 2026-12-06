@@ -30,6 +30,7 @@ import City.Types exposing (CityGrid, CityRoom, CityStats, ElementCategory(..), 
 import DesignTokens.Colors as Brand
 import Dict
 import FeatherIcons
+import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, img, input, p, span, text)
 import Html.Attributes as Attr
 import Html.Events exposing (onClick, onInput)
@@ -123,6 +124,9 @@ viewCity :
     , time : Float
     , width : Int
     , height : Int
+    , xboxConnected : Bool
+    , templateCursor : Int
+    , modalCursor : Int
     , actions : Actions msg
     }
     -> Html msg
@@ -159,16 +163,16 @@ viewCity cfg =
             , onDoubleClick = cfg.actions.onDoubleClick
             , onWheel = cfg.actions.onWheel
             }
-        , Lazy.lazy6 topHud cfg.city.cityName cfg.room cfg.stats cfg.audioMuted cfg.language cfg.actions
-        , Lazy.lazy2 walkBanner cfg.language (cfg.camera.navigation == Walk)
+        , topHud cfg.city.cityName cfg.room cfg.stats cfg.audioMuted cfg.language cfg.xboxConnected cfg.actions
+        , Lazy.lazy3 walkBanner cfg.language (cfg.camera.navigation == Walk) cfg.xboxConnected
         , Lazy.lazy toastView cfg.toast
         , case cfg.selectedLot of
             Just coord ->
-                Lazy.lazy7 lotInspectorCard cfg.city coord (cfg.clipboard /= Nothing) cfg.showLotTemplates cfg.room cfg.language cfg.actions
+                lotInspectorCard cfg.city coord (cfg.clipboard /= Nothing) cfg.showLotTemplates cfg.room cfg.language cfg.xboxConnected cfg.templateCursor cfg.actions
 
             Nothing ->
                 text ""
-        , Lazy.lazy6 bottomActionBar activeMode cfg.city cfg.selectedLot (cfg.clipboard /= Nothing) cfg.language cfg.actions
+        , bottomActionBar activeMode cfg.city cfg.selectedLot (cfg.clipboard /= Nothing) cfg.language cfg.xboxConnected cfg.actions
         , Lazy.lazy2 cameraGlobeCorner cfg.camera cfg.actions
         , case cfg.openModal of
             NoModal ->
@@ -182,10 +186,24 @@ viewCity cfg =
                     , roomCodeInput = cfg.roomCodeInput
                     , language = cfg.language
                     , baseUrl = cfg.baseUrl
+                    , xboxConnected = cfg.xboxConnected
+                    , modalCursor = cfg.modalCursor
                     , actions = cfg.actions
                     }
                     modalTab
         ]
+
+
+cursorOutlineAttrs : Bool -> List (Html.Attribute msg)
+cursorOutlineAttrs active =
+    if active then
+        [ Attr.style "outline" ("3px solid " ++ Brand.legoYellow)
+        , Attr.style "outline-offset" "2px"
+        , Attr.style "box-shadow" "0 0 14px rgba(250, 200, 10, 0.55)"
+        ]
+
+    else
+        []
 
 
 topHud :
@@ -194,9 +212,10 @@ topHud :
     -> CityStats
     -> Bool
     -> Language
+    -> Bool
     -> Actions msg
     -> Html msg
-topHud cityName room stats audioMuted lang actions =
+topHud cityName room stats audioMuted lang xboxConnected actions =
     let
         isCollab =
             room.role /= LocalSolo
@@ -262,7 +281,7 @@ topHud cityName room stats audioMuted lang actions =
                 , Attr.attribute "aria-label" (T.menuButton lang)
                 , Attr.class "touch-target inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-white/10 hover:bg-brand-yellow hover:text-brand text-xs font-extrabold text-white cursor-pointer transition-colors shrink-0"
                 ]
-                [ img [ Attr.src "/favicon.svg", Attr.alt "", Attr.class "w-4 h-4 rounded-full shrink-0" ] []
+                [ XboxHints.smallHintOrIcon xboxConnected BtnView (img [ Attr.src "/favicon.svg", Attr.alt "", Attr.class "w-4 h-4 rounded-full shrink-0" ] [])
                 , span [ Attr.class "hidden sm:inline" ] [ text (T.menuButton lang) ]
                 ]
             , input
@@ -320,7 +339,7 @@ topHud cityName room stats audioMuted lang actions =
                 , Attr.attribute "aria-label" (T.cityFilesTab lang)
                 , Attr.class "touch-target inline-flex items-center gap-1.5 h-10 px-3 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 text-xs font-bold text-white cursor-pointer shadow-lg hover:border-white/40"
                 ]
-                [ FeatherIcons.sliders |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml []
+                [ XboxHints.smallHintOrIcon xboxConnected BtnStart (FeatherIcons.sliders |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [])
                 , span [ Attr.class "hidden sm:inline" ] [ text (T.tr lang "City" "Kaupunki") ]
                 ]
             , div [ Attr.class "inline-flex items-center gap-0.5 p-1 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-lg" ]
@@ -349,14 +368,17 @@ topHud cityName room stats audioMuted lang actions =
                     , Attr.attribute "aria-label" (T.muteLabel lang audioMuted)
                     , Attr.class "touch-target w-8 h-8 flex items-center justify-center rounded-full text-slate-200 cursor-pointer hover:text-brand-yellow hover:bg-white/10 transition-colors"
                     ]
-                    [ (if audioMuted then
-                        FeatherIcons.volumeX
+                    [ XboxHints.smallHintOrIcon xboxConnected
+                        BtnL3
+                        ((if audioMuted then
+                            FeatherIcons.volumeX
 
-                       else
-                        FeatherIcons.volume2
-                      )
-                        |> FeatherIcons.withSize 15
-                        |> FeatherIcons.toHtml []
+                          else
+                            FeatherIcons.volume2
+                         )
+                            |> FeatherIcons.withSize 15
+                            |> FeatherIcons.toHtml []
+                        )
                     ]
                 ]
             ]
@@ -400,13 +422,22 @@ statsPill lang stats =
         ]
 
 
-walkBanner : Language -> Bool -> Html msg
-walkBanner lang isWalk =
+walkBanner : Language -> Bool -> Bool -> Html msg
+walkBanner lang isWalk xboxConnected =
     if isWalk then
         div
-            [ Attr.class "absolute top-24 lg:top-16 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-full bg-slate-900/85 backdrop-blur-md border border-brand-yellow/45 text-brand-yellow text-xs font-bold shadow-lg pointer-events-none whitespace-nowrap max-w-[calc(100vw-2rem)] truncate"
+            [ Attr.class "absolute top-24 lg:top-16 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-slate-900/85 backdrop-blur-md border border-brand-yellow/45 text-brand-yellow text-xs font-bold shadow-lg pointer-events-none whitespace-nowrap max-w-[calc(100vw-2rem)] truncate"
             ]
-            [ text (T.walkHint lang) ]
+            (if xboxConnected then
+                [ XboxHints.badgeSmall BtnLS
+                , XboxHints.badgeSmall BtnRS
+                , XboxHints.badgeSmall BtnB
+                , span [] [ text (T.tr lang "Move · Look · Exit Walk" "Liiku · Katso · Poistu kävelystä") ]
+                ]
+
+             else
+                [ text (T.walkHint lang) ]
+            )
 
     else
         text ""
@@ -433,9 +464,10 @@ bottomActionBar :
     -> Maybe LotCoord
     -> Bool
     -> Language
+    -> Bool
     -> Actions msg
     -> Html msg
-bottomActionBar activeMode city selectedLot hasClipboard lang actions =
+bottomActionBar activeMode city selectedLot hasClipboard lang xboxConnected actions =
     let
         modeBtn mode testId icon fullLabel shortLabel =
             let
@@ -470,7 +502,7 @@ bottomActionBar activeMode city selectedLot hasClipboard lang actions =
         isBuilt =
             selectedElement /= Nothing
 
-        barIconBtn label icon msg testId enabled =
+        barIconBtn label maybeBtn icon msg testId enabled =
             button
                 ([ Attr.type_ "button"
                  , Attr.title label
@@ -494,7 +526,13 @@ bottomActionBar activeMode city selectedLot hasClipboard lang actions =
                             []
                        )
                 )
-                [ icon |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [] ]
+                [ case maybeBtn of
+                    Just btn ->
+                        XboxHints.smallHintOrIcon xboxConnected btn (icon |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [])
+
+                    Nothing ->
+                        icon |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml []
+                ]
     in
     div [ Attr.class "pointer-events-none fixed bottom-3 left-0 right-0 z-20 flex justify-center px-3" ]
         [ div
@@ -506,20 +544,33 @@ bottomActionBar activeMode city selectedLot hasClipboard lang actions =
                 , Attr.attribute "role" "group"
                 , Attr.attribute "aria-label" (T.tr lang "Camera navigation" "Kameran navigointi")
                 ]
-                [ modeBtn OrbitMode "camera-mode-orbit" FeatherIcons.globe (T.modeOrbitLabel lang) (T.modeOrbitLabel lang)
-                , modeBtn WalkMode "toggle-walk-button" FeatherIcons.compass (T.modeWalkLabel lang) (T.modeWalkShort lang)
-                , modeBtn TopDownMode "camera-mode-topdown" FeatherIcons.map (T.modeTopDownLabel lang) (T.modeTopDownShort lang)
-                ]
+                ((if xboxConnected then
+                    [ XboxHints.badgeSmall BtnLB ]
+
+                  else
+                    []
+                 )
+                    ++ [ modeBtn OrbitMode "camera-mode-orbit" FeatherIcons.globe (T.modeOrbitLabel lang) (T.modeOrbitLabel lang)
+                       , modeBtn WalkMode "toggle-walk-button" FeatherIcons.compass (T.modeWalkLabel lang) (T.modeWalkShort lang)
+                       , modeBtn TopDownMode "camera-mode-topdown" FeatherIcons.map (T.modeTopDownLabel lang) (T.modeTopDownShort lang)
+                       ]
+                    ++ (if xboxConnected then
+                            [ XboxHints.badgeSmall BtnRB ]
+
+                        else
+                            []
+                       )
+                )
             , span [ Attr.class "w-px h-5 bg-white/15 mx-0.5 shrink-0" ] []
-            , barIconBtn (T.fitViewLabel lang) FeatherIcons.maximize actions.onGlobeReset "camera-fit-button" True
+            , barIconBtn (T.fitViewLabel lang) (Just BtnR3) FeatherIcons.maximize actions.onGlobeReset "camera-fit-button" True
             , case selectedLot of
                 Just _ ->
                     div [ Attr.class "inline-flex items-center gap-0.5 pl-1 ml-0.5 border-l border-white/15 shrink-0" ]
-                        [ barIconBtn (T.actionBuildElement lang isBuilt) FeatherIcons.tool actions.onEditSelectedLot "bar-edit-lot-button" True
-                        , barIconBtn (T.actionRotateLot lang) FeatherIcons.rotateCw actions.onRotateSelectedLot "bar-rotate-lot-button" isBuilt
-                        , barIconBtn (T.actionCopyLot lang) FeatherIcons.copy actions.onCopySelectedLot "bar-copy-lot-button" isBuilt
-                        , barIconBtn (T.actionPasteLot lang) FeatherIcons.clipboard actions.onPasteSelectedLot "bar-paste-lot-button" hasClipboard
-                        , barIconBtn (T.deselectLotLabel lang) FeatherIcons.x actions.onDeselectLot "bar-close-lot-button" True
+                        [ barIconBtn (T.actionBuildElement lang isBuilt) (Just BtnA) FeatherIcons.tool actions.onEditSelectedLot "bar-edit-lot-button" True
+                        , barIconBtn (T.actionRotateLot lang) (Just BtnY) FeatherIcons.rotateCw actions.onRotateSelectedLot "bar-rotate-lot-button" isBuilt
+                        , barIconBtn (T.actionCopyLot lang) Nothing FeatherIcons.copy actions.onCopySelectedLot "bar-copy-lot-button" isBuilt
+                        , barIconBtn (T.actionPasteLot lang) Nothing FeatherIcons.clipboard actions.onPasteSelectedLot "bar-paste-lot-button" hasClipboard
+                        , barIconBtn (T.deselectLotLabel lang) (Just BtnB) FeatherIcons.x actions.onDeselectLot "bar-close-lot-button" True
                         ]
 
                 Nothing ->
@@ -536,9 +587,11 @@ lotInspectorCard :
     -> Bool
     -> CityRoom
     -> Language
+    -> Bool
+    -> Int
     -> Actions msg
     -> Html msg
-lotInspectorCard city coord hasClipboard showLotTemplates room lang actions =
+lotInspectorCard city coord hasClipboard showLotTemplates room lang xboxConnected templateCursor actions =
     let
         maybeEl =
             Dict.get ( coord.row, coord.col ) city.lots
@@ -599,7 +652,7 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang actions =
                 , Attr.attribute "aria-label" (T.tr lang "Close" "Sulje")
                 , Attr.class "touch-target w-7 h-7 shrink-0 flex items-center justify-center rounded-full bg-white/10 text-slate-300 cursor-pointer hover:bg-white/20"
                 ]
-                [ FeatherIcons.x |> FeatherIcons.withSize 14 |> FeatherIcons.toHtml [] ]
+                [ XboxHints.smallHintOrIcon xboxConnected BtnB (FeatherIcons.x |> FeatherIcons.withSize 14 |> FeatherIcons.toHtml []) ]
             ]
         , if room.role /= LocalSolo && room.status /= Connected then
             div
@@ -618,15 +671,15 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang actions =
             , Attr.attribute "data-testid" "edit-lot-3d-button"
             , Attr.class "touch-target w-full inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-brand-yellow text-brand font-extrabold text-xs sm:text-sm cursor-pointer shadow-md active:brightness-110"
             ]
-            [ FeatherIcons.tool |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml []
+            [ XboxHints.smallHintOrIcon xboxConnected BtnA (FeatherIcons.tool |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [])
             , span [] [ text (T.actionBuildElement lang isBuilt) ]
             ]
         , div [ Attr.class "flex items-center justify-between gap-1.5" ]
             [ div [ Attr.class "flex items-center gap-1" ]
-                [ quickLotBtn (T.actionRotateLot lang) FeatherIcons.rotateCw actions.onRotateSelectedLot "rotate-lot-button" isBuilt False
-                , quickLotBtn (T.actionCopyLot lang) FeatherIcons.copy actions.onCopySelectedLot "copy-lot-button" isBuilt False
-                , quickLotBtn (T.actionPasteLot lang) FeatherIcons.clipboard actions.onPasteSelectedLot "paste-lot-button" hasClipboard False
-                , quickLotBtn (T.actionClearLot lang) FeatherIcons.trash2 actions.onClearSelectedLot "clear-lot-button" isBuilt True
+                [ quickLotBtn xboxConnected (Just BtnY) (T.actionRotateLot lang) FeatherIcons.rotateCw actions.onRotateSelectedLot "rotate-lot-button" isBuilt False
+                , quickLotBtn xboxConnected Nothing (T.actionCopyLot lang) FeatherIcons.copy actions.onCopySelectedLot "copy-lot-button" isBuilt False
+                , quickLotBtn xboxConnected Nothing (T.actionPasteLot lang) FeatherIcons.clipboard actions.onPasteSelectedLot "paste-lot-button" hasClipboard False
+                , quickLotBtn xboxConnected Nothing (T.actionClearLot lang) FeatherIcons.trash2 actions.onClearSelectedLot "clear-lot-button" isBuilt True
                 ]
             , button
                 [ Attr.type_ "button"
@@ -643,13 +696,16 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang actions =
                            )
                     )
                 ]
-                [ FeatherIcons.layers |> FeatherIcons.withSize 13 |> FeatherIcons.toHtml []
+                [ XboxHints.smallHintOrIcon xboxConnected BtnX (FeatherIcons.layers |> FeatherIcons.withSize 13 |> FeatherIcons.toHtml [])
                 , span [] [ text (T.lotTemplatesToggle lang) ]
                 ]
             ]
         , if showLotTemplates then
             div [ Attr.class "pt-1.5 border-t border-white/10 grid grid-cols-3 gap-1.5 max-h-40 overflow-y-auto palette-scroll-y" ]
-                (List.map (templateQuickButton lang actions.onStampTemplate) Templates.all)
+                (List.indexedMap
+                    (\idx tmpl -> templateQuickButton xboxConnected (idx == modBy (max 1 (List.length Templates.all)) templateCursor) lang actions.onStampTemplate tmpl)
+                    Templates.all
+                )
 
           else
             text ""
@@ -684,8 +740,8 @@ categoryStyle cat =
             { icon = FeatherIcons.box, pillClass = "bg-indigo-500/20 border-indigo-400/35 text-indigo-200" }
 
 
-quickLotBtn : String -> FeatherIcons.Icon -> msg -> String -> Bool -> Bool -> Html msg
-quickLotBtn label icon msg testId enabled danger =
+quickLotBtn : Bool -> Maybe Button -> String -> FeatherIcons.Icon -> msg -> String -> Bool -> Bool -> Html msg
+quickLotBtn xboxConnected maybeBtn label icon msg testId enabled danger =
     let
         toneClass =
             if not enabled then
@@ -712,11 +768,17 @@ quickLotBtn label icon msg testId enabled danger =
                     []
                )
         )
-        [ icon |> FeatherIcons.withSize 14 |> FeatherIcons.toHtml [] ]
+        [ case maybeBtn of
+            Just btn ->
+                XboxHints.smallHintOrIcon xboxConnected btn (icon |> FeatherIcons.withSize 14 |> FeatherIcons.toHtml [])
+
+            Nothing ->
+                icon |> FeatherIcons.withSize 14 |> FeatherIcons.toHtml []
+        ]
 
 
-templateQuickButton : Language -> (Template -> msg) -> Template -> Html msg
-templateQuickButton lang onStamp tmpl =
+templateQuickButton : Bool -> Bool -> Language -> (Template -> msg) -> Template -> Html msg
+templateQuickButton xboxConnected focused lang onStamp tmpl =
     let
         title =
             T.tr lang tmpl.nameEn tmpl.nameFi
@@ -728,13 +790,15 @@ templateQuickButton lang onStamp tmpl =
             title ++ " (" ++ String.fromInt tmpl.heightPlates ++ "/32) • " ++ desc
     in
     button
-        [ Attr.type_ "button"
-        , onClick (onStamp tmpl)
-        , Attr.title tip
-        , Attr.attribute "aria-label" tip
-        , Attr.attribute "data-testid" ("stamp-" ++ tmpl.id)
-        , Attr.class "touch-target px-2 py-1.5 rounded-xl bg-slate-800/80 border border-white/10 hover:border-brand-yellow/60 text-left cursor-pointer transition-all active:scale-95"
-        ]
+        ([ Attr.type_ "button"
+         , onClick (onStamp tmpl)
+         , Attr.title tip
+         , Attr.attribute "aria-label" tip
+         , Attr.attribute "data-testid" ("stamp-" ++ tmpl.id)
+         , Attr.class "touch-target px-2 py-1.5 rounded-xl bg-slate-800/80 border border-white/10 hover:border-brand-yellow/60 text-left cursor-pointer transition-all active:scale-95"
+         ]
+            ++ cursorOutlineAttrs (xboxConnected && focused)
+        )
         [ p [ Attr.class "text-[11px] font-bold text-slate-100 truncate" ]
             [ text title ]
         , span [ Attr.class "text-[10px] font-mono text-sky-300" ]
@@ -766,6 +830,8 @@ cityMenuOverlay :
         , roomCodeInput : String
         , language : Language
         , baseUrl : String
+        , xboxConnected : Bool
+        , modalCursor : Int
         , actions : Actions msg
     }
     -> CityMenuModal
@@ -815,32 +881,50 @@ cityMenuOverlay cfg activeTab =
                     , Attr.attribute "aria-label" (T.tr lang "Close" "Sulje")
                     , Attr.class "touch-target w-8 h-8 flex items-center justify-center rounded-full bg-white/10 text-slate-300 cursor-pointer hover:bg-white/20 shrink-0"
                     ]
-                    [ FeatherIcons.x |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [] ]
+                    [ XboxHints.smallHintOrIcon cfg.xboxConnected BtnB (FeatherIcons.x |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml []) ]
                 ]
             , div [ Attr.class "flex items-center gap-1 p-1 rounded-full bg-slate-950/75 border border-white/10" ]
-                [ tabButton CityFileModal (T.cityFilesTab lang)
-                , tabButton CollabModal (T.roomSharingTab lang)
-                ]
+                ((if cfg.xboxConnected then
+                    [ XboxHints.badgeSmall BtnLB ]
+
+                  else
+                    []
+                 )
+                    ++ [ tabButton CityFileModal (T.cityFilesTab lang)
+                       , tabButton CollabModal (T.roomSharingTab lang)
+                       ]
+                    ++ (if cfg.xboxConnected then
+                            [ XboxHints.badgeSmall BtnRB ]
+
+                        else
+                            []
+                       )
+                )
             , case activeTab of
                 CollabModal ->
-                    Lazy.lazy5 collabPanel cfg.room cfg.roomCodeInput cfg.language cfg.baseUrl cfg.actions
+                    collabPanel cfg.room cfg.roomCodeInput cfg.language cfg.baseUrl cfg.xboxConnected cfg.modalCursor cfg.actions
 
                 _ ->
-                    Lazy.lazy4 cityFilesPanel cfg.city cfg.stats cfg.language cfg.actions
+                    cityFilesPanel cfg.city cfg.stats cfg.language cfg.xboxConnected cfg.modalCursor cfg.actions
             ]
         ]
 
 
-cityFilesPanel : CityGrid -> CityStats -> Language -> Actions msg -> Html msg
-cityFilesPanel city stats lang actions =
+cityFilesPanel : CityGrid -> CityStats -> Language -> Bool -> Int -> Actions msg -> Html msg
+cityFilesPanel city stats lang xboxConnected modalCursor actions =
     let
-        menuBtn label icon msg testId =
+        focusedIdx =
+            modBy 5 modalCursor
+
+        menuBtn idx label icon msg testId =
             button
-                [ Attr.type_ "button"
-                , onClick msg
-                , Attr.attribute "data-testid" testId
-                , Attr.class "touch-target inline-flex items-center gap-2.5 h-11 px-3.5 rounded-2xl bg-slate-800/80 border border-white/15 hover:border-brand-yellow/60 text-xs font-bold text-white cursor-pointer transition-all"
-                ]
+                ([ Attr.type_ "button"
+                 , onClick msg
+                 , Attr.attribute "data-testid" testId
+                 , Attr.class "touch-target inline-flex items-center gap-2.5 h-11 px-3.5 rounded-2xl bg-slate-800/80 border border-white/15 hover:border-brand-yellow/60 text-xs font-bold text-white cursor-pointer transition-all"
+                 ]
+                    ++ cursorOutlineAttrs (xboxConnected && idx == focusedIdx)
+                )
                 [ span [ Attr.class "text-brand-yellow shrink-0" ]
                     [ icon |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [] ]
                 , span [] [ text label ]
@@ -881,14 +965,14 @@ cityFilesPanel city stats lang actions =
             , miniMetric (T.tr lang "Bricks" "Paloja") (String.fromInt stats.totalParts)
             ]
         , div [ Attr.class "grid grid-cols-2 gap-2" ]
-            [ menuBtn (T.actionStarterTown lang) FeatherIcons.map actions.onLoadStarterCity "starter-town-button"
-            , menuBtn (T.actionNewCity lang) FeatherIcons.filePlus actions.onNewEmptyCity "new-city-button"
+            [ menuBtn 0 (T.actionStarterTown lang) FeatherIcons.map actions.onLoadStarterCity "starter-town-button"
+            , menuBtn 1 (T.actionNewCity lang) FeatherIcons.filePlus actions.onNewEmptyCity "new-city-button"
             ]
         , div [ Attr.class "flex flex-col gap-2 pt-1 border-t border-white/10" ]
-            [ menuBtn (T.actionExportMpd lang) FeatherIcons.box actions.onExportMpd "export-mpd-button"
+            [ menuBtn 2 (T.actionExportMpd lang) FeatherIcons.box actions.onExportMpd "export-mpd-button"
             , div [ Attr.class "grid grid-cols-2 gap-2" ]
-                [ menuBtn (T.actionExportJson lang) FeatherIcons.download actions.onExportJson "export-json-button"
-                , menuBtn (T.actionImportJson lang) FeatherIcons.upload actions.onImportJson "import-json-button"
+                [ menuBtn 3 (T.actionExportJson lang) FeatherIcons.download actions.onExportJson "export-json-button"
+                , menuBtn 4 (T.actionImportJson lang) FeatherIcons.upload actions.onImportJson "import-json-button"
                 ]
             ]
         ]
@@ -924,11 +1008,14 @@ viewQrBlock roomUrl =
             text ""
 
 
-collabPanel : CityRoom -> String -> Language -> String -> Actions msg -> Html msg
-collabPanel room roomCodeInput lang baseUrl actions =
+collabPanel : CityRoom -> String -> Language -> String -> Bool -> Int -> Actions msg -> Html msg
+collabPanel room roomCodeInput lang baseUrl xboxConnected modalCursor actions =
     let
         inRoom =
             room.role /= LocalSolo
+
+        focusedIdx =
+            modBy 2 modalCursor
 
         roomUrl =
             MainMenu.makeCityRoomUrl baseUrl room.roomId
@@ -958,18 +1045,22 @@ collabPanel room roomCodeInput lang baseUrl actions =
                         ]
                     ]
                 , button
-                    [ Attr.type_ "button"
-                    , onClick actions.onHostRoom
-                    , Attr.attribute "data-testid" "claim-host-button"
-                    , Attr.class "touch-target h-11 px-4 rounded-2xl bg-brand-yellow text-brand text-xs font-black cursor-pointer shadow-md hover:brightness-105 transition-all"
-                    ]
+                    ([ Attr.type_ "button"
+                     , onClick actions.onHostRoom
+                     , Attr.attribute "data-testid" "claim-host-button"
+                     , Attr.class "touch-target h-11 px-4 rounded-2xl bg-brand-yellow text-brand text-xs font-black cursor-pointer shadow-md hover:brightness-105 transition-all"
+                     ]
+                        ++ cursorOutlineAttrs (xboxConnected && focusedIdx == 0)
+                    )
                     [ text (T.claimHostButton lang) ]
                 , button
-                    [ Attr.type_ "button"
-                    , onClick actions.onLeaveRoom
-                    , Attr.attribute "data-testid" "leave-room-button"
-                    , Attr.class "touch-target h-10 px-4 rounded-2xl bg-white/10 hover:bg-white/15 text-slate-300 text-xs font-extrabold cursor-pointer transition-colors"
-                    ]
+                    ([ Attr.type_ "button"
+                     , onClick actions.onLeaveRoom
+                     , Attr.attribute "data-testid" "leave-room-button"
+                     , Attr.class "touch-target h-10 px-4 rounded-2xl bg-white/10 hover:bg-white/15 text-slate-300 text-xs font-extrabold cursor-pointer transition-colors"
+                     ]
+                        ++ cursorOutlineAttrs (xboxConnected && focusedIdx == 1)
+                    )
                     [ text (T.leaveRoomButton lang) ]
                 ]
 
@@ -981,10 +1072,12 @@ collabPanel room roomCodeInput lang baseUrl actions =
                         , p [ Attr.class "text-lg font-mono font-black text-brand-yellow" ] [ text room.roomId ]
                         ]
                     , button
-                        [ Attr.type_ "button"
-                        , onClick actions.onCopyRoomLink
-                        , Attr.class "touch-target inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-brand-yellow text-brand text-xs font-extrabold cursor-pointer shadow-md"
-                        ]
+                        ([ Attr.type_ "button"
+                         , onClick actions.onCopyRoomLink
+                         , Attr.class "touch-target inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-brand-yellow text-brand text-xs font-extrabold cursor-pointer shadow-md"
+                         ]
+                            ++ cursorOutlineAttrs (xboxConnected && focusedIdx == 0)
+                        )
                         [ FeatherIcons.copy |> FeatherIcons.withSize 14 |> FeatherIcons.toHtml []
                         , span [] [ text (T.copyInviteLink lang) ]
                         ]
@@ -1015,10 +1108,12 @@ collabPanel room roomCodeInput lang baseUrl actions =
                         )
                     ]
                 , button
-                    [ Attr.type_ "button"
-                    , onClick actions.onLeaveRoom
-                    , Attr.class "touch-target h-10 px-4 rounded-2xl bg-rose-600/85 hover:bg-rose-600 text-white text-xs font-extrabold cursor-pointer"
-                    ]
+                    ([ Attr.type_ "button"
+                     , onClick actions.onLeaveRoom
+                     , Attr.class "touch-target h-10 px-4 rounded-2xl bg-rose-600/85 hover:bg-rose-600 text-white text-xs font-extrabold cursor-pointer"
+                     ]
+                        ++ cursorOutlineAttrs (xboxConnected && focusedIdx == 1)
+                    )
                     [ text (T.leaveRoomButton lang) ]
                 ]
 
@@ -1027,11 +1122,13 @@ collabPanel room roomCodeInput lang baseUrl actions =
             [ p [ Attr.class "text-xs text-slate-300 leading-relaxed" ]
                 [ text (T.collabMenuSubtitle lang) ]
             , button
-                [ Attr.type_ "button"
-                , onClick actions.onHostRoom
-                , Attr.attribute "data-testid" "host-room-button"
-                , Attr.class "touch-target h-11 px-4 rounded-2xl bg-brand-yellow text-brand text-sm font-extrabold cursor-pointer shadow-md"
-                ]
+                ([ Attr.type_ "button"
+                 , onClick actions.onHostRoom
+                 , Attr.attribute "data-testid" "host-room-button"
+                 , Attr.class "touch-target h-11 px-4 rounded-2xl bg-brand-yellow text-brand text-sm font-extrabold cursor-pointer shadow-md"
+                 ]
+                    ++ cursorOutlineAttrs (xboxConnected && focusedIdx == 0)
+                )
                 [ text (T.hostRoomButton lang) ]
             , div [ Attr.class "flex items-center gap-2 pt-2 border-t border-white/10" ]
                 [ input
@@ -1044,11 +1141,13 @@ collabPanel room roomCodeInput lang baseUrl actions =
                     ]
                     []
                 , button
-                    [ Attr.type_ "button"
-                    , onClick actions.onJoinRoom
-                    , Attr.attribute "data-testid" "join-room-button"
-                    , Attr.class "touch-target h-10 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold cursor-pointer"
-                    ]
+                    ([ Attr.type_ "button"
+                     , onClick actions.onJoinRoom
+                     , Attr.attribute "data-testid" "join-room-button"
+                     , Attr.class "touch-target h-10 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold cursor-pointer"
+                     ]
+                        ++ cursorOutlineAttrs (xboxConnected && focusedIdx == 1)
+                    )
                     [ text (T.joinRoomButton lang) ]
                 ]
             ]

@@ -1,6 +1,7 @@
 module Pages.MainMenu exposing
     ( MainMenuActions
     , MainMenuViewData
+    , MenuFocus(..)
     , PreviewSource(..)
     , SavedCitySummary
     , makeCityRoomUrl
@@ -34,6 +35,7 @@ import Component.Navbar as Navbar
 import DesignTokens.Colors as Brand
 import Dict
 import FeatherIcons
+import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, h2, input, label, p, section, span, text)
 import Html.Attributes as Attr
 import Html.Events exposing (onClick, onInput)
@@ -54,6 +56,21 @@ configuration.
 type PreviewSource
     = PreviewSaved
     | PreviewNew
+
+
+{-| Control currently highlighted when navigating the Main Menu with an Xbox
+controller.
+-}
+type MenuFocus
+    = FocusContinue
+    | FocusGridSize
+    | FocusPreset
+    | FocusStartNew
+    | FocusImportJson
+    | FocusCollabAction
+    | FocusPreviewToggle
+    | FocusLanguage
+    | FocusMute
 
 
 {-| Snapshot of a locally saved city in `localStorage` for the Continue Game
@@ -89,6 +106,8 @@ type alias MainMenuViewData =
     , baseUrl : String
     , shareCopiedNotice : Bool
     , toast : Maybe String
+    , xboxConnected : Bool
+    , xboxFocus : Maybe MenuFocus
     }
 
 
@@ -159,7 +178,7 @@ view data actions =
         , Attr.style "background" ("linear-gradient(170deg, " ++ Brand.legoBlack ++ " 0%, #08263a 50%, " ++ Brand.legoBlack ++ " 100%)")
         , Attr.attribute "data-testid" "main-menu-page"
         ]
-        [ Lazy.lazy3 viewHeaderParts data.language data.audioMuted actions
+        [ viewHeaderParts data.language data.audioMuted data.xboxConnected data.xboxFocus actions
         , Lazy.lazy viewToast data.toast
         , div
             [ Attr.class "w-full flex flex-col items-center px-4 py-4"
@@ -174,7 +193,7 @@ view data actions =
                 [ viewPreviewHero data actions heroWidth heroHeight
                 , case data.savedCity of
                     Just saved ->
-                        Lazy.lazy4 viewContinueCard data.language data.timeZone saved actions.onContinueSaved
+                        viewContinueCard data.language data.timeZone saved data.xboxConnected (isFocused data FocusContinue) actions.onContinueSaved
 
                     Nothing ->
                         text ""
@@ -182,16 +201,33 @@ view data actions =
                     [ Attr.attribute "data-testid" "options-row"
                     , Attr.class "w-full grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch"
                     ]
-                    [ Lazy.lazy5 viewNewCityPanelParts data.language data.newCityName data.gridSize data.preset actions
-                    , Lazy.lazy7 viewCollabPanelParts data.language data.room data.roomCodeInput data.builderName data.baseUrl data.shareCopiedNotice actions
+                    [ viewNewCityPanelParts data actions
+                    , viewCollabPanelParts data actions
                     ]
                 ]
             ]
         ]
 
 
-viewHeaderParts : Language -> Bool -> MainMenuActions msg -> Html msg
-viewHeaderParts lang audioMuted actions =
+focusAttrs : Bool -> List (Html.Attribute msg)
+focusAttrs focused =
+    if focused then
+        [ Attr.style "outline" ("3px solid " ++ Brand.legoYellow)
+        , Attr.style "outline-offset" "2px"
+        , Attr.style "box-shadow" "0 0 14px rgba(250, 200, 10, 0.55)"
+        ]
+
+    else
+        []
+
+
+isFocused : { a | xboxConnected : Bool, xboxFocus : Maybe MenuFocus } -> MenuFocus -> Bool
+isFocused cfg target =
+    cfg.xboxConnected && cfg.xboxFocus == Just target
+
+
+viewHeaderParts : Language -> Bool -> Bool -> Maybe MenuFocus -> MainMenuActions msg -> Html msg
+viewHeaderParts lang audioMuted xboxConnected xboxFocus actions =
     let
         langBtn targetCode targetLang =
             let
@@ -234,30 +270,37 @@ viewHeaderParts lang audioMuted actions =
             , links = []
             , trailing =
                 [ div
-                    [ Attr.class "flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-900/90 border border-white/15"
-                    , Attr.attribute "role" "group"
-                    , Attr.attribute "aria-label" (T.tr lang "Language" "Kieli")
-                    , Attr.attribute "data-testid" "menu-language-selector"
-                    ]
+                    ([ Attr.class "flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-900/90 border border-white/15"
+                     , Attr.attribute "role" "group"
+                     , Attr.attribute "aria-label" (T.tr lang "Language" "Kieli")
+                     , Attr.attribute "data-testid" "menu-language-selector"
+                     ]
+                        ++ focusAttrs (xboxConnected && xboxFocus == Just FocusLanguage)
+                    )
                     [ langBtn "FI" Fi
                     , langBtn "EN" En
                     ]
                 , button
-                    [ Attr.type_ "button"
-                    , onClick actions.onToggleMute
-                    , Attr.title (T.muteLabel lang audioMuted)
-                    , Attr.attribute "aria-label" (T.muteLabel lang audioMuted)
-                    , Attr.attribute "data-testid" "menu-audio-toggle"
-                    , Attr.class "w-10 h-10 flex items-center justify-center rounded-lg text-white cursor-pointer hover:bg-brand-yellow hover:text-brand transition-colors"
-                    ]
-                    [ (if audioMuted then
-                        FeatherIcons.volumeX
+                    ([ Attr.type_ "button"
+                     , onClick actions.onToggleMute
+                     , Attr.title (T.muteLabel lang audioMuted)
+                     , Attr.attribute "aria-label" (T.muteLabel lang audioMuted)
+                     , Attr.attribute "data-testid" "menu-audio-toggle"
+                     , Attr.class "w-10 h-10 flex items-center justify-center rounded-lg text-white cursor-pointer hover:bg-brand-yellow hover:text-brand transition-colors"
+                     ]
+                        ++ focusAttrs (xboxConnected && xboxFocus == Just FocusMute)
+                    )
+                    [ XboxHints.hintOrIcon xboxConnected
+                        BtnView
+                        ((if audioMuted then
+                            FeatherIcons.volumeX
 
-                       else
-                        FeatherIcons.volume2
-                      )
-                        |> FeatherIcons.withSize 20
-                        |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                          else
+                            FeatherIcons.volume2
+                         )
+                            |> FeatherIcons.withSize 20
+                            |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                        )
                     ]
                 ]
             , menuToggle = Nothing
@@ -359,12 +402,14 @@ viewPreviewHero data actions heroWidth heroHeight =
         , div [ Attr.class "absolute top-3 right-3 flex items-center gap-2" ]
             [ case data.savedCity of
                 Just _ ->
-                    viewPreviewSwitch lang data.previewSource actions.onSetPreviewSource
+                    viewPreviewSwitch lang data.previewSource data.xboxConnected (isFocused data FocusPreviewToggle) actions.onSetPreviewSource
 
                 Nothing ->
                     text ""
             , span [ Attr.class "hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-brand/80 border border-white/15 text-[11px] font-semibold text-slate-300 pointer-events-none" ]
-                [ FeatherIcons.rotateCw |> FeatherIcons.withSize 12 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                [ XboxHints.smallHintOrIcon data.xboxConnected
+                    BtnRS
+                    (FeatherIcons.rotateCw |> FeatherIcons.withSize 12 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ])
                 , span [] [ text (T.dragOrbitHint lang) ]
                 ]
             ]
@@ -378,8 +423,8 @@ viewPreviewHero data actions heroWidth heroHeight =
         ]
 
 
-viewPreviewSwitch : Language -> PreviewSource -> (PreviewSource -> msg) -> Html msg
-viewPreviewSwitch lang current onSet =
+viewPreviewSwitch : Language -> PreviewSource -> Bool -> Bool -> (PreviewSource -> msg) -> Html msg
+viewPreviewSwitch lang current xboxConnected focused onSet =
     let
         pill src txt testId =
             let
@@ -402,10 +447,26 @@ viewPreviewSwitch lang current onSet =
                 ]
                 [ text txt ]
     in
-    div [ Attr.class "flex items-center gap-0.5 p-0.5 rounded-xl bg-brand/90 border border-white/20 shadow" ]
-        [ pill PreviewSaved (T.previewSavedLabel lang) "preview-saved-toggle"
-        , pill PreviewNew (T.previewNewLabel lang) "preview-new-toggle"
-        ]
+    div
+        ([ Attr.class "flex items-center gap-1 p-0.5 rounded-xl bg-brand/90 border border-white/20 shadow" ]
+            ++ focusAttrs focused
+        )
+        ((if xboxConnected then
+            [ XboxHints.badgeSmall BtnLB ]
+
+          else
+            []
+         )
+            ++ [ pill PreviewSaved (T.previewSavedLabel lang) "preview-saved-toggle"
+               , pill PreviewNew (T.previewNewLabel lang) "preview-new-toggle"
+               ]
+            ++ (if xboxConnected then
+                    [ XboxHints.badgeSmall BtnRB ]
+
+                else
+                    []
+               )
+        )
 
 
 previewStat : FeatherIcons.Icon -> String -> String -> Html msg
@@ -418,8 +479,8 @@ previewStat icon labelText valueText =
         ]
 
 
-viewContinueCard : Language -> Time.Zone -> SavedCitySummary -> msg -> Html msg
-viewContinueCard lang zone saved onContinue =
+viewContinueCard : Language -> Time.Zone -> SavedCitySummary -> Bool -> Bool -> msg -> Html msg
+viewContinueCard lang zone saved xboxConnected focused onContinue =
     let
         stats =
             Stats.computeStats saved.city
@@ -472,20 +533,41 @@ viewContinueCard lang zone saved onContinue =
                 ]
             ]
         , button
-            [ Attr.type_ "button"
-            , onClick onContinue
-            , Attr.attribute "data-testid" "continue-game-button"
-            , Attr.class "min-h-[52px] shrink-0 inline-flex items-center justify-center gap-2.5 px-7 py-3 rounded-xl bg-brand-yellow text-brand font-extrabold text-base uppercase tracking-wider cursor-pointer shadow-lg shadow-brand-yellow/25 hover:brightness-110 active:brightness-95 focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:ring-offset-2 focus-visible:ring-offset-[#0d2235] focus-visible:outline-none transition-all"
-            ]
-            [ FeatherIcons.play |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+            ([ Attr.type_ "button"
+             , onClick onContinue
+             , Attr.attribute "data-testid" "continue-game-button"
+             , Attr.class "min-h-[52px] shrink-0 inline-flex items-center justify-center gap-2.5 px-7 py-3 rounded-xl bg-brand-yellow text-brand font-extrabold text-base uppercase tracking-wider cursor-pointer shadow-lg shadow-brand-yellow/25 hover:brightness-110 active:brightness-95 focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:ring-offset-2 focus-visible:ring-offset-[#0d2235] focus-visible:outline-none transition-all"
+             ]
+                ++ focusAttrs focused
+            )
+            [ XboxHints.hintOrIcon xboxConnected BtnA (FeatherIcons.play |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ])
             , span [] [ text (T.continueGameButton lang) ]
             ]
         ]
 
 
-viewNewCityPanelParts : Language -> String -> Int -> CityPreset -> MainMenuActions msg -> Html msg
-viewNewCityPanelParts lang newCityName gridSize preset actions =
+viewNewCityPanelParts : MainMenuViewData -> MainMenuActions msg -> Html msg
+viewNewCityPanelParts data actions =
     let
+        lang =
+            data.language
+
+        newCityName =
+            data.newCityName
+
+        gridSize =
+            data.gridSize
+
+        preset =
+            data.preset
+
+        startBtn =
+            if data.savedCity == Nothing then
+                BtnA
+
+            else
+                BtnX
+
         nameInputId =
             "menu-new-city-name"
 
@@ -514,11 +596,13 @@ viewNewCityPanelParts lang newCityName gridSize preset actions =
                         [ text (T.newCityHeading lang) ]
                     ]
                 , button
-                    [ Attr.type_ "button"
-                    , onClick actions.onImportJson
-                    , Attr.attribute "data-testid" "menu-import-json-button"
-                    , Attr.class "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/15 hover:border-brand-yellow/60 text-[11px] font-bold text-slate-300 hover:text-white cursor-pointer focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:outline-none transition-colors"
-                    ]
+                    ([ Attr.type_ "button"
+                     , onClick actions.onImportJson
+                     , Attr.attribute "data-testid" "menu-import-json-button"
+                     , Attr.class "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/15 hover:border-brand-yellow/60 text-[11px] font-bold text-slate-300 hover:text-white cursor-pointer focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:outline-none transition-colors"
+                     ]
+                        ++ focusAttrs (isFocused data FocusImportJson)
+                    )
                     [ FeatherIcons.upload |> FeatherIcons.withSize 12 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
                     , span [] [ text (T.actionImportJson lang) ]
                     ]
@@ -569,23 +653,31 @@ viewNewCityPanelParts lang newCityName gridSize preset actions =
                     , span [ Attr.class "text-[11px] font-mono text-sky-300" ]
                         [ text (T.gridDimensionsHint lang gridSize) ]
                     ]
-                , div [ Attr.class "grid grid-cols-4 gap-2" ]
+                , div
+                    ([ Attr.class "grid grid-cols-4 gap-2 rounded-xl" ]
+                        ++ focusAttrs (isFocused data FocusGridSize)
+                    )
                     (List.map (viewGridSizeButton gridSize actions.onSelectGridSize) [ 4, 5, 6, 8 ])
                 ]
             , div [ Attr.class "flex flex-col gap-1.5" ]
                 [ span [ Attr.class "text-xs font-bold uppercase tracking-wider text-slate-300" ]
                     [ text (T.starterLayoutLabel lang) ]
-                , div [ Attr.class "grid grid-cols-1 sm:grid-cols-2 gap-2" ]
+                , div
+                    ([ Attr.class "grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl" ]
+                        ++ focusAttrs (isFocused data FocusPreset)
+                    )
                     (List.map (viewPresetCard lang preset actions.onSelectPreset) Templates.allPresets)
                 ]
             ]
         , button
-            [ Attr.type_ "button"
-            , onClick actions.onStartNewCity
-            , Attr.attribute "data-testid" "start-building-button"
-            , Attr.class "w-full min-h-[52px] flex items-center justify-center gap-2.5 py-3.5 px-6 rounded-xl bg-brand-yellow text-brand font-extrabold text-base uppercase tracking-wider cursor-pointer shadow-lg shadow-brand-yellow/25 hover:brightness-110 active:brightness-95 focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:ring-offset-2 focus-visible:ring-offset-[#0d2235] focus-visible:outline-none transition-all"
-            ]
-            [ FeatherIcons.tool |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+            ([ Attr.type_ "button"
+             , onClick actions.onStartNewCity
+             , Attr.attribute "data-testid" "start-building-button"
+             , Attr.class "w-full min-h-[52px] flex items-center justify-center gap-2.5 py-3.5 px-6 rounded-xl bg-brand-yellow text-brand font-extrabold text-base uppercase tracking-wider cursor-pointer shadow-lg shadow-brand-yellow/25 hover:brightness-110 active:brightness-95 focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:ring-offset-2 focus-visible:ring-offset-[#0d2235] focus-visible:outline-none transition-all"
+             ]
+                ++ focusAttrs (isFocused data FocusStartNew)
+            )
+            [ XboxHints.hintOrIcon data.xboxConnected startBtn (FeatherIcons.tool |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ])
             , span [] [ text (T.startBuildingButton lang) ]
             ]
         ]
@@ -669,11 +761,14 @@ viewPresetCard lang selectedPreset onSelect preset =
         ]
 
 
-viewCollabPanelParts : Language -> CityRoom -> String -> String -> String -> Bool -> MainMenuActions msg -> Html msg
-viewCollabPanelParts lang room roomCodeInput builderName baseUrl shareCopiedNotice actions =
+viewCollabPanelParts : MainMenuViewData -> MainMenuActions msg -> Html msg
+viewCollabPanelParts data actions =
     let
+        lang =
+            data.language
+
         inRoom =
-            room.role /= LocalSolo
+            data.room.role /= LocalSolo
     in
     section
         [ Attr.attribute "data-testid" "menu-collab-panel"
@@ -687,22 +782,26 @@ viewCollabPanelParts lang room roomCodeInput builderName baseUrl shareCopiedNoti
                 , h2 [ Attr.class "text-base font-extrabold text-white tracking-tight" ]
                     [ text (T.roomHeading lang) ]
                 ]
-            , viewRoomStatusPill lang room
+            , viewRoomStatusPill lang data.room
             ]
         , if inRoom then
             viewCollabLobby
                 { language = lang
-                , room = room
-                , baseUrl = baseUrl
-                , shareCopiedNotice = shareCopiedNotice
+                , room = data.room
+                , baseUrl = data.baseUrl
+                , shareCopiedNotice = data.shareCopiedNotice
+                , xboxConnected = data.xboxConnected
+                , actionFocused = isFocused data FocusCollabAction
                 }
                 actions
 
           else
             viewCollabJoinOrHost
                 { language = lang
-                , builderName = builderName
-                , roomCodeInput = roomCodeInput
+                , builderName = data.builderName
+                , roomCodeInput = data.roomCodeInput
+                , xboxConnected = data.xboxConnected
+                , actionFocused = isFocused data FocusCollabAction
                 }
                 actions
         ]
@@ -730,6 +829,8 @@ viewCollabJoinOrHost :
     { language : Language
     , builderName : String
     , roomCodeInput : String
+    , xboxConnected : Bool
+    , actionFocused : Bool
     }
     -> MainMenuActions msg
     -> Html msg
@@ -789,12 +890,14 @@ viewCollabJoinOrHost data actions =
                     []
                 ]
             , button
-                [ Attr.type_ "button"
-                , onClick actions.onHostRoom
-                , Attr.attribute "data-testid" "menu-host-room-button"
-                , Attr.class "w-full min-h-[48px] flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-extrabold cursor-pointer shadow-md focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none transition-colors"
-                ]
-                [ FeatherIcons.share2 |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                ([ Attr.type_ "button"
+                 , onClick actions.onHostRoom
+                 , Attr.attribute "data-testid" "menu-host-room-button"
+                 , Attr.class "w-full min-h-[48px] flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-extrabold cursor-pointer shadow-md focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none transition-colors"
+                 ]
+                    ++ focusAttrs data.actionFocused
+                )
+                [ XboxHints.hintOrIcon data.xboxConnected BtnY (FeatherIcons.share2 |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ])
                 , span [] [ text (T.hostCollabRoomButton lang) ]
                 ]
             ]
@@ -834,6 +937,8 @@ viewCollabLobby :
     , room : CityRoom
     , baseUrl : String
     , shareCopiedNotice : Bool
+    , xboxConnected : Bool
+    , actionFocused : Bool
     }
     -> MainMenuActions msg
     -> Html msg
@@ -863,14 +968,17 @@ viewCollabLobby data actions =
                     , Attr.attribute "data-testid" "menu-copy-room-link"
                     , Attr.class "inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-brand-yellow text-brand text-xs font-extrabold cursor-pointer hover:brightness-110 focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:outline-none"
                     ]
-                    [ (if data.shareCopiedNotice then
-                        FeatherIcons.check
+                    [ XboxHints.smallHintOrIcon data.xboxConnected
+                        BtnX
+                        ((if data.shareCopiedNotice then
+                            FeatherIcons.check
 
-                       else
-                        FeatherIcons.copy
-                      )
-                        |> FeatherIcons.withSize 14
-                        |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                          else
+                            FeatherIcons.copy
+                         )
+                            |> FeatherIcons.withSize 14
+                            |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                        )
                     , span [] [ text (T.copyInviteLink lang) ]
                     ]
                 ]
@@ -905,32 +1013,43 @@ viewCollabLobby data actions =
         , div [ Attr.class "flex items-center gap-2 pt-2 border-t border-white/10" ]
             [ if data.room.status == Disconnected then
                 button
-                    [ Attr.type_ "button"
-                    , onClick actions.onHostRoom
-                    , Attr.attribute "data-testid" "menu-claim-host-button"
-                    , Attr.class "flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-brand-yellow text-brand text-sm font-extrabold cursor-pointer hover:brightness-110 focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:outline-none"
-                    ]
-                    [ FeatherIcons.share2 |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                    ([ Attr.type_ "button"
+                     , onClick actions.onHostRoom
+                     , Attr.attribute "data-testid" "menu-claim-host-button"
+                     , Attr.class "flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-brand-yellow text-brand text-sm font-extrabold cursor-pointer hover:brightness-110 focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:outline-none"
+                     ]
+                        ++ focusAttrs data.actionFocused
+                    )
+                    [ XboxHints.hintOrIcon data.xboxConnected BtnY (FeatherIcons.share2 |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ])
                     , span [] [ text (T.claimHostButton lang) ]
                     ]
 
               else
                 button
-                    [ Attr.type_ "button"
-                    , onClick actions.onEnterRoomCity
-                    , Attr.attribute "data-testid" "menu-enter-room-city-button"
-                    , Attr.class "flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-brand-yellow text-brand text-sm font-extrabold cursor-pointer hover:brightness-110 focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:outline-none"
-                    ]
-                    [ FeatherIcons.play |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                    ([ Attr.type_ "button"
+                     , onClick actions.onEnterRoomCity
+                     , Attr.attribute "data-testid" "menu-enter-room-city-button"
+                     , Attr.class "flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-brand-yellow text-brand text-sm font-extrabold cursor-pointer hover:brightness-110 focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:outline-none"
+                     ]
+                        ++ focusAttrs data.actionFocused
+                    )
+                    [ XboxHints.hintOrIcon data.xboxConnected BtnY (FeatherIcons.play |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ])
                     , span [] [ text (T.enterRoomCityButton lang) ]
                     ]
             , button
                 [ Attr.type_ "button"
                 , onClick actions.onLeaveRoom
                 , Attr.attribute "data-testid" "menu-leave-room-button"
-                , Attr.class "min-h-[48px] px-4 rounded-xl bg-rose-600/80 hover:bg-rose-600 text-white text-xs font-extrabold cursor-pointer focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:outline-none"
+                , Attr.class "min-h-[48px] px-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600/80 hover:bg-rose-600 text-white text-xs font-extrabold cursor-pointer focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:outline-none"
                 ]
-                [ text (T.leaveRoomButton lang) ]
+                ((if data.xboxConnected then
+                    [ XboxHints.badgeSmall BtnB ]
+
+                  else
+                    []
+                 )
+                    ++ [ text (T.leaveRoomButton lang) ]
+                )
             ]
         ]
 

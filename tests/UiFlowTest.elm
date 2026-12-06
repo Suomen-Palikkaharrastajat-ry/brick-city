@@ -146,6 +146,9 @@ mockCityViewData :
     , time : Float
     , width : Int
     , height : Int
+    , xboxConnected : Bool
+    , templateCursor : Int
+    , modalCursor : Int
     , actions : CityView.Actions TestMsg
     }
 mockCityViewData =
@@ -178,6 +181,9 @@ mockCityViewData =
     , time = 0.0
     , width = 1280
     , height = 800
+    , xboxConnected = False
+    , templateCursor = 0
+    , modalCursor = 0
     , actions = mockActions
     }
 
@@ -212,6 +218,9 @@ offlineCityViewData :
     , time : Float
     , width : Int
     , height : Int
+    , xboxConnected : Bool
+    , templateCursor : Int
+    , modalCursor : Int
     , actions : CityView.Actions TestMsg
     }
 offlineCityViewData =

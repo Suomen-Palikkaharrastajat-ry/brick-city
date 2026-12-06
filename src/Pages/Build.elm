@@ -3,11 +3,15 @@ module Pages.Build exposing
     , Model
     , Msg(..)
     , Outcome(..)
+    , StepSize
     , document
+    , handleGamepad
     , init
     , resize
     , setLanguage
+    , setXboxConnected
     , subscriptions
+    , tickGamepad
     , update
     , view
     )
@@ -42,7 +46,10 @@ import City.Types exposing (ElementCategory, LotCoord)
 import DesignTokens.Colors as Brand
 import Dict exposing (Dict)
 import FeatherIcons
+import Game.Gamepad as Gamepad
+import Game.MoveMode as MoveMode exposing (StepSize(..))
 import Game.Ports as GamePorts
+import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, h3, input, p, span, text, textarea)
 import Html.Attributes as Attr
 import Html.Events exposing (onClick, onInput)
@@ -55,7 +62,7 @@ import Ports
 import Set exposing (Set)
 import Studio.Core as Core
 import Studio.Health as Health
-import Studio.Shortcuts exposing (TurnDirection(..))
+import Studio.Shortcuts as StudioShortcuts exposing (TurnDirection(..))
 import UI.PartCard as PartCard
 import Viewport
 
@@ -97,7 +104,16 @@ type alias Model =
     , tidyFixes : List Health.Fix
     , measuredBounds : Bounds.DocumentBounds
     , hasBoundsViolation : Bool
+    , xboxConnected : Bool
+    , stepSize : StepSize
+    , drawerCursor : Int
     }
+
+
+{-| Step size used when nudging bricks with gamepad directions.
+-}
+type alias StepSize =
+    MoveMode.StepSize
 
 
 {-| Messages handled by the Element Editor.
@@ -219,6 +235,9 @@ init config coord initial =
             , tidyFixes = computeTidyFixes fittedStudio
             , measuredBounds = initialMeasure.measuredBounds
             , hasBoundsViolation = initialMeasure.hasBoundsViolation
+            , xboxConnected = False
+            , stepSize = Stud
+            , drawerCursor = 0
             }
 
         ( sized, sizeCmd ) =
@@ -1130,7 +1149,7 @@ topBar model heightPlates hasViolations =
                 , Attr.attribute "aria-label" (T.saveAndReturnButton lang)
                 , Attr.class "touch-target inline-flex items-center gap-1.5 h-10 px-3.5 sm:px-4 rounded-full bg-brand-yellow text-brand font-extrabold text-xs sm:text-sm cursor-pointer shadow-xl active:brightness-110 shrink-0"
                 ]
-                [ FeatherIcons.check |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml []
+                [ XboxHints.smallHintOrIcon model.xboxConnected BtnStart (FeatherIcons.check |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [])
                 , span [ Attr.class "hidden md:inline" ] [ text (T.saveAndReturnButton lang) ]
                 , span [ Attr.class "md:hidden" ] [ text (T.saveAndReturnShort lang) ]
                 ]
@@ -1142,7 +1161,7 @@ topBar model heightPlates hasViolations =
                 , Attr.attribute "aria-label" (T.cancelButton lang)
                 , Attr.class "touch-target inline-flex items-center justify-center w-10 h-10 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 text-slate-200 cursor-pointer shadow-lg hover:bg-slate-800/90 shrink-0"
                 ]
-                [ FeatherIcons.x |> FeatherIcons.withSize 17 |> FeatherIcons.toHtml [] ]
+                [ XboxHints.smallHintOrIcon model.xboxConnected BtnB (FeatherIcons.x |> FeatherIcons.withSize 17 |> FeatherIcons.toHtml []) ]
             , div [ Attr.class "inline-flex items-center gap-1.5 h-10 px-3 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-lg min-w-0" ]
                 [ span [ Attr.class "text-[11px] font-mono font-bold text-brand-yellow shrink-0" ]
                     [ text coordTag ]
@@ -1271,7 +1290,7 @@ topBar model heightPlates hasViolations =
                     , Attr.attribute "aria-label" (T.fitViewLabel lang)
                     , Attr.class "touch-target w-8 h-8 inline-flex items-center justify-center rounded-full text-slate-200 hover:bg-white/10 cursor-pointer transition-all"
                     ]
-                    [ FeatherIcons.maximize |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [] ]
+                    [ XboxHints.smallHintOrIcon model.xboxConnected BtnR3 (FeatherIcons.maximize |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml []) ]
                 ]
             ]
         ]
@@ -1365,11 +1384,24 @@ dockHeaderRow model =
     in
     div [ Attr.class "flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-white/10 shrink-0" ]
         [ div [ Attr.class "inline-flex items-center gap-1 p-1 rounded-full bg-slate-950/65 border border-white/10 overflow-x-auto palette-scroll-x max-w-full" ]
-            [ dockTabBtn BricksTab "dock-tab-bricks" (T.tabBricksLabel lang)
-            , dockTabBtn PlatesTilesTab "dock-tab-plates" (T.tabPlatesTilesLabel lang)
-            , dockTabBtn SnotSlopesTab "dock-tab-snot" (T.tabSnotSlopesLabel lang)
-            , dockTabBtn TemplatesTab "dock-tab-templates" (T.tabTemplatesLabel lang)
-            ]
+            ((if model.xboxConnected then
+                [ XboxHints.badgeSmall BtnLB ]
+
+              else
+                []
+             )
+                ++ [ dockTabBtn BricksTab "dock-tab-bricks" (T.tabBricksLabel lang)
+                   , dockTabBtn PlatesTilesTab "dock-tab-plates" (T.tabPlatesTilesLabel lang)
+                   , dockTabBtn SnotSlopesTab "dock-tab-snot" (T.tabSnotSlopesLabel lang)
+                   , dockTabBtn TemplatesTab "dock-tab-templates" (T.tabTemplatesLabel lang)
+                   ]
+                ++ (if model.xboxConnected then
+                        [ XboxHints.badgeSmall BtnRB ]
+
+                    else
+                        []
+                   )
+            )
         , dockActionToolbar model (not isTemplates)
         ]
 
@@ -1396,26 +1428,28 @@ dockActionToolbar model showPartTools =
         [ Attr.attribute "role" "toolbar"
         , Attr.class "flex items-center gap-1 overflow-x-auto palette-scroll-x max-w-full"
         ]
-        [ toolButton "undo-button" (T.tr lang "Undo" "Kumoa") FeatherIcons.cornerUpLeft (enabledIf (Core.canUndo model.studio) Undo)
-        , toolButton "redo-button" (T.tr lang "Redo" "Tee uudelleen") FeatherIcons.cornerUpRight (enabledIf (Core.canRedo model.studio) Redo)
+        [ toolButton model.xboxConnected (Just BtnView) "undo-button" (T.tr lang "Undo" "Kumoa") FeatherIcons.cornerUpLeft (enabledIf (Core.canUndo model.studio) Undo)
+        , toolButton model.xboxConnected Nothing "redo-button" (T.tr lang "Redo" "Tee uudelleen") FeatherIcons.cornerUpRight (enabledIf (Core.canRedo model.studio) Redo)
         , tidyUpButton lang tidyCount
         , boundsSafetyBadge model
         , span [ Attr.class "w-px h-5 bg-white/15 mx-0.5 shrink-0" ] []
-        , toolButton "turn-left-button" (T.tr lang "Turn left" "Käännä vasemmalle") FeatherIcons.rotateCcw (enabledIf (hasSelection && not onBase) (Turn TurnLeft))
-        , toolButton "turn-right-button" (T.tr lang "Turn right" "Käännä oikealle") FeatherIcons.rotateCw (enabledIf (hasSelection && not onBase) (Turn TurnRight))
-        , toolButton "raise-button" (T.tr lang "Raise" "Nosta") FeatherIcons.arrowUp (enabledIf (hasSelection && not onBase) Raise)
-        , toolButton "lower-button" (T.tr lang "Lower" "Laske") FeatherIcons.arrowDown (enabledIf (hasSelection && not onBase) Lower)
+        , toolButton model.xboxConnected Nothing "turn-left-button" (T.tr lang "Turn left" "Käännä vasemmalle") FeatherIcons.rotateCcw (enabledIf (hasSelection && not onBase) (Turn TurnLeft))
+        , toolButton model.xboxConnected (Just BtnY) "turn-right-button" (T.tr lang "Turn right" "Käännä oikealle") FeatherIcons.rotateCw (enabledIf (hasSelection && not onBase) (Turn TurnRight))
+        , toolButton model.xboxConnected (Just BtnRT) "raise-button" (T.tr lang "Raise" "Nosta") FeatherIcons.arrowUp (enabledIf (hasSelection && not onBase) Raise)
+        , toolButton model.xboxConnected (Just BtnLT) "lower-button" (T.tr lang "Lower" "Laske") FeatherIcons.arrowDown (enabledIf (hasSelection && not onBase) Lower)
         , if wide then
-            toolButton "copy-part-button" (T.tr lang "Copy" "Kopioi") FeatherIcons.copy (enabledIf (hasSelection && not onBase) CopySelected)
+            toolButton model.xboxConnected Nothing "copy-part-button" (T.tr lang "Copy" "Kopioi") FeatherIcons.copy (enabledIf (hasSelection && not onBase) CopySelected)
 
           else
             text ""
         , if wide then
-            toolButton "paste-part-button" (T.tr lang "Paste" "Liitä") FeatherIcons.clipboard (Just PasteSelected)
+            toolButton model.xboxConnected Nothing "paste-part-button" (T.tr lang "Paste" "Liitä") FeatherIcons.clipboard (Just PasteSelected)
 
           else
             text ""
         , toolButton
+            model.xboxConnected
+            (Just BtnX)
             "delete-part-button"
             (if onBase then
                 T.editorKeepBaseText lang
@@ -1534,8 +1568,8 @@ tidyUpButton lang tidyCount =
         ]
 
 
-toolButton : String -> String -> FeatherIcons.Icon -> Maybe Msg -> Html Msg
-toolButton testId label icon maybeMsg =
+toolButton : Bool -> Maybe Button -> String -> String -> FeatherIcons.Icon -> Maybe Msg -> Html Msg
+toolButton xboxConnected maybeBtn testId label icon maybeMsg =
     let
         enabled =
             maybeMsg /= Nothing
@@ -1564,7 +1598,13 @@ toolButton testId label icon maybeMsg =
                         []
                )
         )
-        [ icon |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [] ]
+        [ case maybeBtn of
+            Just btn ->
+                XboxHints.smallHintOrIcon xboxConnected btn (icon |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [])
+
+            Nothing ->
+                icon |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml []
+        ]
 
 
 searchToggleButton : Model -> Html Msg
@@ -1779,6 +1819,16 @@ partButton model entry =
 
         thumbUrl =
             Dict.get (PartCard.thumbnailKey entry.file model.colour) model.thumbnails
+
+        focusedAttrs =
+            if model.xboxConnected && entry.file == model.activePart then
+                [ Attr.style "outline" ("3px solid " ++ Brand.legoYellow)
+                , Attr.style "outline-offset" "2px"
+                , Attr.style "box-shadow" "0 0 12px rgba(250, 200, 10, 0.45)"
+                ]
+
+            else
+                []
     in
     PartCard.compactView
         { imageUrl = thumbUrl
@@ -1786,7 +1836,7 @@ partButton model entry =
         , ariaLabel = label
         , badge = Nothing
         , onClick = Just (AddPart entry.file)
-        , attributes = []
+        , attributes = focusedAttrs
         }
 
 
@@ -1796,7 +1846,13 @@ templatesDrawerBody model =
         lang =
             model.language
 
-        card tmpl =
+        totalTemplates =
+            max 1 (List.length Templates.all)
+
+        cursorIdx =
+            modBy totalTemplates model.drawerCursor
+
+        card idx tmpl =
             let
                 titleText =
                     T.tr lang tmpl.nameEn tmpl.nameFi
@@ -1806,12 +1862,22 @@ templatesDrawerBody model =
 
                 active =
                     model.templateId == Just tmpl.id
+
+                cursorAttrs =
+                    if model.xboxConnected && idx == cursorIdx then
+                        [ Attr.style "outline" ("3px solid " ++ Brand.legoYellow)
+                        , Attr.style "outline-offset" "2px"
+                        , Attr.style "box-shadow" "0 0 12px rgba(250, 200, 10, 0.45)"
+                        ]
+
+                    else
+                        []
             in
             button
-                [ Attr.type_ "button"
-                , onClick (ApplyTemplate tmpl)
-                , Attr.attribute "data-testid" ("template-card-" ++ tmpl.id)
-                , Attr.class
+                ([ Attr.type_ "button"
+                 , onClick (ApplyTemplate tmpl)
+                 , Attr.attribute "data-testid" ("template-card-" ++ tmpl.id)
+                 , Attr.class
                     ("flex flex-col items-start gap-1.5 p-3 rounded-2xl border text-left cursor-pointer transition-all "
                         ++ (if active then
                                 "bg-brand-yellow/15 border-brand-yellow text-white shadow-md"
@@ -1820,7 +1886,9 @@ templatesDrawerBody model =
                                 "bg-slate-800/70 border-white/10 text-slate-100 hover:border-white/30 hover:bg-slate-800"
                            )
                     )
-                ]
+                 ]
+                    ++ cursorAttrs
+                )
                 [ div [ Attr.class "flex items-center justify-between w-full gap-2" ]
                     [ span [ Attr.class "text-xs sm:text-sm font-extrabold truncate" ] [ text titleText ]
                     , span [ Attr.class "px-2 py-0.5 rounded-full bg-slate-950/70 text-[10px] font-mono font-bold text-sky-300 shrink-0" ]
@@ -1833,7 +1901,7 @@ templatesDrawerBody model =
     in
     div [ Attr.class "palette-scroll-y flex-1 overflow-y-auto pr-1" ]
         [ div [ Attr.class "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2" ]
-            (List.map card Templates.all)
+            (List.indexedMap card Templates.all)
         ]
 
 
@@ -1843,14 +1911,15 @@ viewImportModal model =
         lang =
             model.language
     in
-    modalOverlay (T.editorOpenTab lang)
+    modalOverlay model.xboxConnected
+        (T.editorOpenTab lang)
         [ div [ Attr.class "flex flex-wrap gap-2" ]
             [ button
                 [ Attr.type_ "button"
                 , onClick UploadLdrawFile
                 , Attr.class "touch-target inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-slate-800/90 border border-white/15 text-xs font-bold text-white cursor-pointer hover:bg-slate-700"
                 ]
-                [ FeatherIcons.upload |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml []
+                [ XboxHints.smallHintOrIcon model.xboxConnected BtnY (FeatherIcons.upload |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [])
                 , span [] [ text (T.uploadLdrawLabel lang) ]
                 ]
             , button
@@ -1858,7 +1927,7 @@ viewImportModal model =
                 , onClick CopyBuildLink
                 , Attr.class "touch-target inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-brand-yellow/20 border border-brand-yellow/50 text-xs font-bold text-brand-yellow cursor-pointer hover:bg-brand-yellow/30"
                 ]
-                [ FeatherIcons.share2 |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml []
+                [ XboxHints.smallHintOrIcon model.xboxConnected BtnX (FeatherIcons.share2 |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [])
                 , span [] [ text (T.tr lang "Copy #b/... build link" "Kopioi #b/...-linkki") ]
                 ]
             ]
@@ -1913,7 +1982,8 @@ viewLimitsModal model measured =
             else
                 Brand.rainbowBrightLightBlue
     in
-    modalOverlay (T.editorLimitsTab lang)
+    modalOverlay model.xboxConnected
+        (T.editorLimitsTab lang)
         [ div [ Attr.class "grid grid-cols-2 gap-2.5" ]
             [ div [ Attr.class "p-3 rounded-2xl bg-slate-800/75 border border-white/10" ]
                 [ p [ Attr.class "text-xs font-semibold text-slate-300" ] [ text (T.editorHeightLabel lang measured.heightPlates) ]
@@ -1958,9 +2028,16 @@ viewLimitsModal model measured =
                 button
                     [ Attr.type_ "button"
                     , onClick TidyUp
-                    , Attr.class "px-3 py-1.5 rounded-full bg-brand-yellow text-brand font-extrabold text-xs cursor-pointer shrink-0"
+                    , Attr.class "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-brand-yellow text-brand font-extrabold text-xs cursor-pointer shrink-0"
                     ]
-                    [ text (T.tidyUpLabel lang ++ " (" ++ String.fromInt (List.length model.tidyFixes) ++ ")") ]
+                    ((if model.xboxConnected then
+                        [ XboxHints.badgeSmall BtnA ]
+
+                      else
+                        []
+                     )
+                        ++ [ text (T.tidyUpLabel lang ++ " (" ++ String.fromInt (List.length model.tidyFixes) ++ ")") ]
+                    )
 
               else
                 text ""
@@ -1968,8 +2045,8 @@ viewLimitsModal model measured =
         ]
 
 
-modalOverlay : String -> List (Html Msg) -> Html Msg
-modalOverlay heading body =
+modalOverlay : Bool -> String -> List (Html Msg) -> Html Msg
+modalOverlay xboxConnected heading body =
     div
         [ Attr.class "fixed inset-0 z-40 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
         , onClick CloseOverlayTab
@@ -1985,7 +2062,7 @@ modalOverlay heading body =
                     , onClick CloseOverlayTab
                     , Attr.class "touch-target w-8 h-8 flex items-center justify-center rounded-full bg-white/10 text-slate-300 cursor-pointer hover:bg-white/20"
                     ]
-                    [ FeatherIcons.x |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [] ]
+                    [ XboxHints.smallHintOrIcon xboxConnected BtnB (FeatherIcons.x |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml []) ]
                 ]
             , div [ Attr.class "flex flex-col gap-3" ] body
             ]
@@ -2013,3 +2090,339 @@ enabledIf ok msg =
 px : Int -> String
 px n =
     String.fromInt n ++ "px"
+
+
+{-| Record whether an Xbox controller is connected so the UI can replace icons
+with Xbox button hints and focus outlines.
+-}
+setXboxConnected : Bool -> Model -> Model
+setXboxConnected connected model =
+    { model | xboxConnected = connected }
+
+
+{-| Smoothly orbit the 3D builder camera from the Xbox Right Stick.
+-}
+tickGamepad : Float -> Gamepad.State -> Model -> Model
+tickGamepad dtSec pad model =
+    if not pad.connected || (abs pad.rightX < 0.05 && abs pad.rightY < 0.05) then
+        model
+
+    else
+        let
+            yawDelta =
+                pad.rightX * dtSec * 2.4
+
+            pitchDelta =
+                -pad.rightY * dtSec * 1.8
+        in
+        { model | studio = Core.orbitCamera yawDelta pitchDelta 0 model.studio }
+
+
+{-| Handle discrete Xbox controller button and stick-flick events across all
+builder tabs, part drawers, template drawer, and overlay modals.
+-}
+handleGamepad : Gamepad.State -> Gamepad.Edges -> Model -> ( Model, Cmd Msg, Outcome )
+handleGamepad _ edges model =
+    let
+        stay m =
+            ( m, Cmd.none, Stay )
+
+        tabOrder =
+            [ BricksTab, PlatesTilesTab, SnotSlopesTab, TemplatesTab, ImportBuildTab, LimitsTab ]
+
+        cycleTab dir m =
+            let
+                idx =
+                    tabOrder
+                        |> List.indexedMap Tuple.pair
+                        |> List.filter (\( _, t ) -> t == m.activeTab)
+                        |> List.head
+                        |> Maybe.map Tuple.first
+                        |> Maybe.withDefault 0
+
+                count =
+                    List.length tabOrder
+
+                nextIdx =
+                    modBy count (idx + dir)
+
+                nextTab =
+                    tabOrder
+                        |> List.drop nextIdx
+                        |> List.head
+                        |> Maybe.withDefault BricksTab
+            in
+            update (SelectTab nextTab) { m | drawerCursor = 0 }
+
+        drawerEntriesForTab m =
+            let
+                drawer =
+                    case m.activeTab of
+                        PlatesTilesTab ->
+                            Editor.PlatesTilesDrawer
+
+                        SnotSlopesTab ->
+                            Editor.SnotSlopesDrawer
+
+                        _ ->
+                            Editor.BricksDrawer
+            in
+            Editor.categoriesForDrawer drawer |> List.concatMap .parts
+
+        cycleActivePart dir m =
+            let
+                entries =
+                    drawerEntriesForTab m
+
+                count =
+                    List.length entries
+
+                curIdx =
+                    entries
+                        |> List.indexedMap Tuple.pair
+                        |> List.filter (\( _, e ) -> e.file == m.activePart)
+                        |> List.head
+                        |> Maybe.map Tuple.first
+                        |> Maybe.withDefault 0
+
+                nextEntry =
+                    entries
+                        |> List.drop (modBy (max 1 count) (curIdx + dir))
+                        |> List.head
+
+                nextFile =
+                    Maybe.map .file nextEntry |> Maybe.withDefault m.activePart
+
+                partLabel =
+                    Maybe.map (\e -> T.tr m.language e.nameEn e.nameFi) nextEntry
+                        |> Maybe.withDefault nextFile
+            in
+            stay { m | activePart = nextFile, notice = Just partLabel }
+
+        cycleColour dir m =
+            let
+                codes =
+                    List.map .code Editor.palette
+
+                count =
+                    List.length codes
+
+                curIdx =
+                    codes
+                        |> List.indexedMap Tuple.pair
+                        |> List.filter (\( _, c ) -> c == m.colour)
+                        |> List.head
+                        |> Maybe.map Tuple.first
+                        |> Maybe.withDefault 0
+
+                nextCode =
+                    codes
+                        |> List.drop (modBy (max 1 count) (curIdx + dir))
+                        |> List.head
+                        |> Maybe.withDefault m.colour
+            in
+            update (PickColour nextCode) m
+
+        cycleStepSize m =
+            let
+                nextSize =
+                    case m.stepSize of
+                        Stud ->
+                            HalfStud
+
+                        HalfStud ->
+                            Bit
+
+                        Bit ->
+                            Stud
+
+                stepText =
+                    case nextSize of
+                        Stud ->
+                            T.tr m.language "Step: 1 stud" "Askel: 1 nuppi"
+
+                        HalfStud ->
+                            T.tr m.language "Step: ½ stud" "Askel: ½ nuppi"
+
+                        Bit ->
+                            T.tr m.language "Step: fine" "Askel: hieno"
+            in
+            stay
+                { m
+                    | stepSize = nextSize
+                    , studio = Core.setFineMove (nextSize == Bit) m.studio
+                    , notice = Just stepText
+                }
+
+        nudgeSelection dir m =
+            let
+                beforeDoc =
+                    Core.getDocument m.studio
+
+                ( moved, cmd ) =
+                    runCore (MoveMode.moveSelected m.stepSize dir) m
+
+                afterDoc =
+                    Core.getDocument moved.studio
+            in
+            if afterDoc /= beforeDoc then
+                ( withTidy moved, cmd, Stay )
+
+            else
+                ( moved, cmd, Stay )
+
+        onBase =
+            baseSelected model
+    in
+    if edges.start then
+        update Finish model
+
+    else if edges.lb then
+        cycleTab -1 model
+
+    else if edges.rb then
+        cycleTab 1 model
+
+    else
+        case model.activeTab of
+            ImportBuildTab ->
+                if edges.b then
+                    update CloseOverlayTab model
+
+                else if edges.x then
+                    update CopyBuildLink model
+
+                else if edges.y then
+                    update UploadLdrawFile model
+
+                else
+                    stay model
+
+            LimitsTab ->
+                if edges.b then
+                    update CloseOverlayTab model
+
+                else if edges.a && not (List.isEmpty model.tidyFixes) then
+                    update TidyUp model
+
+                else
+                    stay model
+
+            TemplatesTab ->
+                let
+                    total =
+                        List.length Templates.all
+                in
+                if edges.b then
+                    update CloseOverlayTab model
+
+                else if Gamepad.navLeft edges || Gamepad.navUp edges then
+                    stay { model | drawerCursor = modBy (max 1 total) (model.drawerCursor - 1) }
+
+                else if Gamepad.navRight edges || Gamepad.navDown edges then
+                    stay { model | drawerCursor = modBy (max 1 total) (model.drawerCursor + 1) }
+
+                else if edges.a then
+                    case Templates.all |> List.drop (modBy (max 1 total) model.drawerCursor) |> List.head of
+                        Just tmpl ->
+                            update (ApplyTemplate tmpl) model
+
+                        Nothing ->
+                            stay model
+
+                else
+                    stay model
+
+            _ ->
+                if edges.back then
+                    update Undo model
+
+                else if edges.r3 then
+                    update FitView model
+
+                else if edges.l3 then
+                    cycleStepSize model
+
+                else if edges.a then
+                    update (AddPart model.activePart) model
+
+                else if edges.b then
+                    if Core.hasSelection model.studio then
+                        update (StudioMsg (Core.Select Set.empty)) model
+
+                    else
+                        update Cancel model
+
+                else if edges.y then
+                    if Core.hasSelection model.studio && not onBase then
+                        update (Turn TurnRight) model
+
+                    else if not (List.isEmpty model.tidyFixes) then
+                        update TidyUp model
+
+                    else
+                        stay model
+
+                else if edges.x then
+                    if Core.hasSelection model.studio && not onBase then
+                        update DeleteSelected model
+
+                    else
+                        stay model
+
+                else if edges.rt then
+                    if Core.hasSelection model.studio && not onBase then
+                        update Raise model
+
+                    else
+                        stay model
+
+                else if edges.lt then
+                    if Core.hasSelection model.studio && not onBase then
+                        update Lower model
+
+                    else
+                        stay model
+
+                else if edges.dpadLeft then
+                    cycleActivePart -1 model
+
+                else if edges.dpadRight then
+                    cycleActivePart 1 model
+
+                else if edges.dpadUp then
+                    cycleColour -1 model
+
+                else if edges.dpadDown then
+                    cycleColour 1 model
+
+                else if edges.stickLeft then
+                    if Core.hasSelection model.studio && not onBase then
+                        nudgeSelection StudioShortcuts.Left model
+
+                    else
+                        cycleActivePart -1 model
+
+                else if edges.stickRight then
+                    if Core.hasSelection model.studio && not onBase then
+                        nudgeSelection StudioShortcuts.Right model
+
+                    else
+                        cycleActivePart 1 model
+
+                else if edges.stickUp then
+                    if Core.hasSelection model.studio && not onBase then
+                        nudgeSelection StudioShortcuts.Away model
+
+                    else
+                        cycleColour -1 model
+
+                else if edges.stickDown then
+                    if Core.hasSelection model.studio && not onBase then
+                        nudgeSelection StudioShortcuts.Toward model
+
+                    else
+                        cycleColour 1 model
+
+                else
+                    stay model
