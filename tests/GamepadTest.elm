@@ -87,6 +87,7 @@ hintSelector code =
 dummyMenuActions : MainMenuActions ()
 dummyMenuActions =
     { onSetLanguage = \_ -> ()
+    , onToggleFullscreen = ()
     , onToggleMute = ()
     , onContinueSaved = ()
     , onCityNameChanged = \_ -> ()
@@ -193,6 +194,7 @@ menuViewDataOf xbox focus withSaved =
     , baseUrl = "https://kaupunki.palikkaharrastajat.fi/"
     , shareCopiedNotice = False
     , toast = Nothing
+    , isFullscreen = False
     , xboxConnected = xbox
     , xboxFocus = focus
     }
@@ -259,6 +261,13 @@ suite =
                             Query.fromHtml disconnectedHtml
                                 |> Query.findAll [ hintSelector "A" ]
                                 |> Query.count (Expect.equal 0)
+                        , \_ ->
+                            Query.fromHtml disconnectedHtml
+                                |> Query.findAll [ Selector.attribute (Attr.attribute "data-testid" "menu-fullscreen-toggle") ]
+                                |> Query.count (Expect.equal 0)
+                        , \_ ->
+                            Query.fromHtml connectedHtml
+                                |> Query.has [ Selector.attribute (Attr.attribute "data-testid" "menu-fullscreen-toggle") ]
                         , \_ ->
                             Query.fromHtml connectedHtml
                                 |> Query.has [ hintSelector "A", hintSelector "X", hintSelector "Y", hintSelector "View", hintSelector "RS", hintSelector "LB", hintSelector "RB" ]

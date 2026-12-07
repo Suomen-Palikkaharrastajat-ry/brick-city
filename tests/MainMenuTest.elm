@@ -52,6 +52,7 @@ type TestMsg
 testActions : MainMenuActions TestMsg
 testActions =
     { onSetLanguage = SetLanguageMsg
+    , onToggleFullscreen = ToggleMuteMsg
     , onToggleMute = ToggleMuteMsg
     , onContinueSaved = ContinueSavedMsg
     , onCityNameChanged = CityNameChangedMsg
@@ -132,6 +133,7 @@ baseViewData =
     , baseUrl = "https://kaupunki.palikkaharrastajat.fi/"
     , shareCopiedNotice = False
     , toast = Nothing
+    , isFullscreen = False
     , xboxConnected = False
     , xboxFocus = Nothing
     }

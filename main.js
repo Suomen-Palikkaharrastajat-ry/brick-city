@@ -1,7 +1,6 @@
 import './main.css'
 import { initBricksRuntime } from './vendor/packages/brick-frame-viewport/runtime/initBricksRuntime.js'
 import { initThumbnails } from './vendor/packages/brick-frame-viewport/runtime/thumbnail-pipeline.js'
-import { createFullscreenPrompt } from './vendor/packages/brick-frame-game/runtime/fullscreen-prompt.js'
 import { setupGamepad } from './vendor/packages/brick-frame-game/runtime/gamepad.js'
 import {
   decodeHashToByteArray,
@@ -69,10 +68,8 @@ setupGameRuntime(ports, {
   audioEngine,
 })
 
-const fullscreenPrompt = createFullscreenPrompt({ readLanguage })
 setupGamepad(ports, {
   audioEngine,
-  onFirstConnect: () => fullscreenPrompt.promptOnce(),
 })
 
 const citySync = createCitySyncManager(ports, signalingUrl)

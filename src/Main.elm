@@ -118,6 +118,7 @@ type alias Model =
     , supportsPointerEvents : Bool
     , baseUrl : String
     , gamepad : Gamepad.Pad
+    , isFullscreen : Bool
     , menuFocus : MenuFocus
     , templateCursor : Int
     , modalCursor : Int
@@ -190,6 +191,8 @@ type Msg
     | RequestImportJson
     | JsonImported String
     | ToggleLanguage
+    | ToggleFullscreen
+    | FullscreenChanged Bool
     | ToggleMute
     | BuildMsg Build.Msg
     | GamepadUpdated Gamepad.State
@@ -364,6 +367,7 @@ init flags =
             , supportsPointerEvents = flags.supportsPointerEvents
             , baseUrl = flags.baseUrl
             , gamepad = Gamepad.init
+            , isFullscreen = False
             , menuFocus =
                 if decodedSaved /= Nothing then
                     FocusContinue
@@ -1565,6 +1569,12 @@ update msg model =
             in
             applyLanguageChange nextLang model
 
+        ToggleFullscreen ->
+            ( model, GamePorts.toggleFullscreen () )
+
+        FullscreenChanged fs ->
+            ( { model | isFullscreen = fs }, Cmd.none )
+
         ToggleMute ->
             let
                 nextMuted =
@@ -1684,7 +1694,14 @@ handleGamepadUpdate raw model =
                          else
                             []
                         )
-                            ++ [ FocusGridSize, FocusPreset, FocusStartNew, FocusImportJson, FocusCollabAction, FocusLanguage, FocusMute ]
+                            ++ [ FocusGridSize, FocusPreset, FocusStartNew, FocusImportJson, FocusCollabAction, FocusLanguage ]
+                            ++ (if Gamepad.isConnected nextPad then
+                                    [ FocusFullscreen ]
+
+                                else
+                                    []
+                               )
+                            ++ [ FocusMute ]
 
                     stepFocus dir m =
                         let
@@ -1737,6 +1754,9 @@ handleGamepadUpdate raw model =
 
                             FocusLanguage ->
                                 update ToggleLanguage m
+
+                            FocusFullscreen ->
+                                update ToggleFullscreen m
 
                             FocusMute ->
                                 update ToggleMute m
@@ -2238,10 +2258,12 @@ view model =
                 , baseUrl = model.baseUrl
                 , shareCopiedNotice = model.shareCopiedTimer > 0
                 , toast = Maybe.map Tuple.first model.toast
+                , isFullscreen = model.isFullscreen
                 , xboxConnected = Gamepad.isConnected model.gamepad
                 , xboxFocus = Just model.menuFocus
                 }
                 { onSetLanguage = SetLanguage
+                , onToggleFullscreen = ToggleFullscreen
                 , onToggleMute = ToggleMute
                 , onContinueSaved = ContinueSavedCity
                 , onCityNameChanged = MenuCityNameChanged
@@ -2337,6 +2359,7 @@ subscriptions model =
         [ GamePorts.viewportResized ViewportResized
         , GamePorts.hashChanged HashChanged
         , GamePorts.gamepadState GamepadUpdated
+        , GamePorts.fullscreenChanged FullscreenChanged
         , Browser.Events.onAnimationFrameDelta AnimationTick
         , Ports.cityRoomStateChanged RoomStateChanged
         , Ports.cityRemoteSnapshot RemoteSnapshotReceived

@@ -70,6 +70,7 @@ type MenuFocus
     | FocusCollabAction
     | FocusPreviewToggle
     | FocusLanguage
+    | FocusFullscreen
     | FocusMute
 
 
@@ -106,6 +107,7 @@ type alias MainMenuViewData =
     , baseUrl : String
     , shareCopiedNotice : Bool
     , toast : Maybe String
+    , isFullscreen : Bool
     , xboxConnected : Bool
     , xboxFocus : Maybe MenuFocus
     }
@@ -115,6 +117,7 @@ type alias MainMenuViewData =
 -}
 type alias MainMenuActions msg =
     { onSetLanguage : Language -> msg
+    , onToggleFullscreen : msg
     , onToggleMute : msg
     , onContinueSaved : msg
     , onCityNameChanged : String -> msg
@@ -178,7 +181,7 @@ view data actions =
         , Attr.style "background" ("linear-gradient(170deg, " ++ Brand.legoBlack ++ " 0%, #08263a 50%, " ++ Brand.legoBlack ++ " 100%)")
         , Attr.attribute "data-testid" "main-menu-page"
         ]
-        [ viewHeaderParts data.language data.audioMuted data.xboxConnected data.xboxFocus actions
+        [ viewHeaderParts data.language data.audioMuted data.isFullscreen data.xboxConnected data.xboxFocus actions
         , Lazy.lazy viewToast data.toast
         , div
             [ Attr.class "w-full flex flex-col items-center px-4 py-4"
@@ -226,8 +229,8 @@ isFocused cfg target =
     cfg.xboxConnected && cfg.xboxFocus == Just target
 
 
-viewHeaderParts : Language -> Bool -> Bool -> Maybe MenuFocus -> MainMenuActions msg -> Html msg
-viewHeaderParts lang audioMuted xboxConnected xboxFocus actions =
+viewHeaderParts : Language -> Bool -> Bool -> Bool -> Maybe MenuFocus -> MainMenuActions msg -> Html msg
+viewHeaderParts lang audioMuted isFullscreen xboxConnected xboxFocus actions =
     let
         langBtn targetCode targetLang =
             let
@@ -280,6 +283,37 @@ viewHeaderParts lang audioMuted xboxConnected xboxFocus actions =
                     [ langBtn "FI" Fi
                     , langBtn "EN" En
                     ]
+                , if xboxConnected then
+                    let
+                        fsLabel =
+                            if isFullscreen then
+                                T.tr lang "Exit fullscreen" "Poistu koko näytöstä"
+
+                            else
+                                T.tr lang "Fullscreen" "Koko näyttö"
+
+                        fsIcon =
+                            if isFullscreen then
+                                FeatherIcons.minimize2
+
+                            else
+                                FeatherIcons.maximize2
+                    in
+                    button
+                        ([ Attr.type_ "button"
+                         , onClick actions.onToggleFullscreen
+                         , Attr.title fsLabel
+                         , Attr.attribute "aria-label" fsLabel
+                         , Attr.attribute "aria-pressed" (boolStr isFullscreen)
+                         , Attr.attribute "data-testid" "menu-fullscreen-toggle"
+                         , Attr.class "w-10 h-10 flex items-center justify-center rounded-lg text-white cursor-pointer hover:bg-brand-yellow hover:text-brand transition-colors"
+                         ]
+                            ++ focusAttrs (xboxConnected && xboxFocus == Just FocusFullscreen)
+                        )
+                        [ fsIcon |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
+
+                  else
+                    text ""
                 , button
                     ([ Attr.type_ "button"
                      , onClick actions.onToggleMute
