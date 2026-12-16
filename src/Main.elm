@@ -135,6 +135,8 @@ type alias Model =
     , quality : Maybe QualityTier
     , frameGuard : FrameGuard
     , frameMonitor : Quality.FrameMonitor
+    , settleSeconds : Float
+    , partsPending : Bool
     }
 
 
@@ -396,6 +398,8 @@ init flags =
             , quality = Quality.fromString flags.qualityTier
             , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling initialQuality) FrameGuard.init
             , frameMonitor = Quality.initMonitor
+            , settleSeconds = 0
+            , partsPending = False
             }
 
         initialQuality =
@@ -433,12 +437,49 @@ renderScaleOf model =
     toFloat (FrameGuard.scaled model.frameGuard 1000) / 1000
 
 
+{-| Seconds after a mesh refresh or a page switch during which frames are
+not measured: lot compilation, part parsing and GPU uploads hitch for a
+moment, which says nothing about the device's steady-state cost.
+-}
+meshSettleSeconds : Float
+meshSettleSeconds =
+    2.0
+
+
+{-| Start (or restart) the settle window and forget hitches counted so far.
+-}
+startSettle : Model -> Model
+startSettle model =
+    { model | settleSeconds = meshSettleSeconds, frameMonitor = Quality.initMonitor }
+
+
+{-| Whether any catalog part is still being fetched.
+-}
+hasPendingParts : PartCache -> Bool
+hasPendingParts cache =
+    Dict.foldl
+        (\_ status acc ->
+            acc
+                || (case status of
+                        Resolve.Loading ->
+                            True
+
+                        _ ->
+                            False
+                   )
+        )
+        False
+        cache
+
+
 {-| Feed one raw animation frame (`dtMs`, unclamped) to the frame guard and
 the quality monitor. Only frames of the city and main-menu canvases count,
 and only while no modal covers them: the lot editor (`Pages.Build`) has its
 own canvas, and a modal-covered or idle view says nothing about the city's
-cost. A proactive step-down lowers the tier, caps the render scale and tells
-`quality-monitor.js` to remember the tier.
+cost. Frames are also skipped while parts are still loading and during the
+settle window after a mesh refresh or page switch (`startSettle`), so loading
+hitches never step the tier down. A proactive step-down lowers the tier, caps
+the render scale and tells `quality-monitor.js` to remember the tier.
 -}
 recordCanvasFrame : Float -> Model -> ( Model, Cmd Msg )
 recordCanvasFrame dtMs model =
@@ -449,6 +490,12 @@ recordCanvasFrame dtMs model =
     in
     if not canvasVisible then
         ( model, Cmd.none )
+
+    else if model.partsPending then
+        ( startSettle model, Cmd.none )
+
+    else if model.settleSeconds > 0 then
+        ( { model | settleSeconds = max 0 (model.settleSeconds - dtMs / 1000) }, Cmd.none )
 
     else
         let
@@ -510,7 +557,7 @@ refreshCityMeshes model =
         res =
             Mesh.refreshMeshes (activeSceneCity model) model.partCache model.meshes
     in
-    ( { model | meshes = res.meshes, partCache = res.cache }
+    ( startSettle { model | meshes = res.meshes, partCache = res.cache, partsPending = hasPendingParts res.cache }
     , PartLoading.fetchParts model.resolver PartFetched res.fetch
     )
 
@@ -548,10 +595,24 @@ sfxCmd kind =
     Ports.playSfx (Encode.object [ ( "type", Encode.string kind ) ])
 
 
-{-| Top-level application update function.
+{-| Top-level application update function. A page switch restarts the
+frame-measurement settle window (`startSettle`).
 -}
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
+    let
+        ( next, cmd ) =
+            updatePage msg model
+    in
+    if next.viewMode /= model.viewMode then
+        ( startSettle next, cmd )
+
+    else
+        ( next, cmd )
+
+
+updatePage : Msg -> Model -> ( Model, Cmd Msg )
+updatePage msg model =
     case msg of
         PartFetched name result ->
             refreshCityMeshes

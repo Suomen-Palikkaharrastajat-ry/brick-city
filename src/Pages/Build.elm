@@ -2109,8 +2109,9 @@ setXboxConnected connected model =
 
 
 {-| Smoothly orbit the 3D builder camera from the Xbox Right Stick, zoom it
-with the analog `LT` / `RT` triggers while a part drawer is open and nothing is
-selected (with a selection they raise and lower it, see `handleGamepad`), and
+with the analog `LT` / `RT` triggers while a part drawer is open and nothing
+movable is selected (with a selection they raise and lower it, see
+`handleGamepad`), and
 repeat held `Left Stick` / `D-Pad` directions (see `Game.BuilderPad`).
 -}
 tickGamepad : Float -> Gamepad.State -> Model -> ( Model, Cmd Msg )
@@ -2136,9 +2137,11 @@ tickGamepad dtSec pad model =
                 else
                     0
 
+            -- LT / RT raise and lower a movable selection (`handleGamepad`);
+            -- with nothing selected, or only the locked base, they zoom.
             canZoom : Bool
             canZoom =
-                isPartDrawerTab model.activeTab && not (Core.hasSelection model.studio)
+                isPartDrawerTab model.activeTab && not (Core.hasSelection model.studio && not (baseSelected model))
 
             ltEff : Float
             ltEff =
@@ -2186,6 +2189,9 @@ tickGamepad dtSec pad model =
         case stepDir of
             Just ( src, dir ) ->
                 let
+                    -- A direction step only moves a cursor, cycles the part or
+                    -- colour, or nudges the selection: its Outcome is always
+                    -- `Stay` (guarded in GamepadTest), so dropping it is safe.
                     ( stepped, cmd, _ ) =
                         applyDirectionStep src dir repeated
                 in

@@ -574,7 +574,52 @@ suite =
                         ()
             , builderPadTest
             ]
+        , qualitySettleTest
         ]
+
+
+qualitySettleTest : Test
+qualitySettleTest =
+    test "loading hitches inside the settle window never step the quality tier down; steady-state hitches do" <|
+        \_ ->
+            let
+                ready : Model
+                ready =
+                    { initMain | viewMode = CityPage, openModal = NoModal, settleSeconds = 0, partsPending = False }
+
+                hitches : Int -> Model -> Model
+                hitches n m =
+                    List.foldl (\_ acc -> Tuple.first (Main.update (AnimationTick 150) acc)) m (List.range 1 n)
+
+                settling : Model
+                settling =
+                    hitches 8 { ready | settleSeconds = 2.0 }
+
+                loading : Model
+                loading =
+                    hitches 20 { ready | partsPending = True }
+
+                steady : Model
+                steady =
+                    hitches 8 ready
+
+                afterSettle : Model
+                afterSettle =
+                    hitches 8 (hitches 2 { ready | settleSeconds = 0.3 })
+
+                switched : Model
+                switched =
+                    Tuple.first (Main.update ReturnToMainMenu ready)
+            in
+            Expect.all
+                [ \_ -> Expect.equal (Just High) ready.quality
+                , \_ -> Expect.equal (Just High) settling.quality
+                , \_ -> Expect.equal (Just High) loading.quality
+                , \_ -> Expect.equal (Just Balanced) steady.quality
+                , \_ -> Expect.equal (Just Balanced) afterSettle.quality
+                , \_ -> Expect.greaterThan 0 switched.settleSeconds
+                ]
+                ()
 
 
 builderOf : Int -> Build.Model
@@ -610,7 +655,7 @@ builderPadTest =
                 holdRight =
                     { connectedPad | dpadRight = True }
 
-                ( pressed, _, _ ) =
+                ( pressed, _, pressOutcome ) =
                     Build.handleGamepad holdRight { noEdges | dpadRight = True } initBuild
 
                 ( heldShort, _ ) =
@@ -637,7 +682,7 @@ builderPadTest =
                 templateCount =
                     List.length Templates.all
 
-                ( tmplDown, _, _ ) =
+                ( tmplDown, _, tmplOutcome ) =
                     Build.handleGamepad connectedPad { noEdges | dpadDown = True } tmplTab
 
                 ( tmplLeft, _, _ ) =
@@ -660,7 +705,9 @@ builderPadTest =
                     m.studio.viewport.camera.distance
             in
             Expect.all
-                [ \_ -> Expect.notEqual initBuild.activePart pressed.activePart
+                [ \_ -> Expect.equal Stay pressOutcome
+                , \_ -> Expect.equal Stay tmplOutcome
+                , \_ -> Expect.notEqual initBuild.activePart pressed.activePart
                 , \_ -> Expect.equal pressed.activePart heldShort.activePart
                 , \_ -> Expect.notEqual heldShort.activePart heldLong.activePart
                 , \_ -> Expect.equal Nothing tabSwitched.gamepadRepeat
