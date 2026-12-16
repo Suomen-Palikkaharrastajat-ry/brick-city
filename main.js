@@ -9,6 +9,8 @@ import {
   setupGameRuntime,
 } from './vendor/packages/brick-frame-game/runtime/game-runtime.js'
 import { DEFAULT_SIGNALING_URL } from './vendor/packages/brick-frame-game/runtime/share.js'
+import { initWebglRelease } from './vendor/packages/brick-frame-viewport/runtime/webgl-release.js'
+import { installBufferCache } from './vendor/packages/brick-frame-viewport/runtime/webgl-buffer-cache.js'
 import { createAudioEngine } from './audio.js'
 import {
   createCitySyncManager,
@@ -34,6 +36,15 @@ const initialHash = window.location.hash ?? ''
 const initialRoomId = parseCityRoomFromHash(initialHash)
 const savedAudioMuted = readAudioMuted('city')
 const audioEngine = createAudioEngine(savedAudioMuted)
+
+// elm-explorations/webgl never frees the GPU buffers of a mesh it has drawn,
+// and City keeps its lot meshes (`City.Mesh.MeshCache`) for the whole session.
+// The build swaps in a cache that frees the buffers of meshes left undrawn
+// (frustum-culled lots, a closed main-menu preview; webgl-buffer-cache.js,
+// webgl-kernel-patch.mjs); it has to be in place before the first canvas.
+// Default sweep timings on every tier: culled lots come back into view often
+// when orbiting, and re-uploading them is the cost a tighter sweep would add.
+installBufferCache(globalThis, {})
 
 const runtime = initBricksRuntime({
   elm: Elm.Main,
@@ -71,6 +82,10 @@ setupGameRuntime(ports, {
 setupGamepad(ports, {
   audioEngine,
 })
+
+// Free the WebGL context of a city or main-menu canvas Elm has dropped
+// (webgl-release.js), so contexts do not pile up when switching views.
+initWebglRelease()
 
 const citySync = createCitySyncManager(ports, signalingUrl)
 

@@ -857,6 +857,7 @@ renderCityCanvas cfg =
         , Attr.height h
         , Attr.class "block w-full h-full touch-none cursor-grab active:cursor-grabbing"
         , Attr.attribute "data-testid" "city-webgl-canvas"
+        , Attr.attribute "data-webgl-release" ""
         , Html.Events.on "pointerdown" pointerDownDecoder
         , Html.Events.on "pointermove" (pointerPosDecoder cfg.onPointerMove)
         , Html.Events.on "pointerup" (pointerPosDecoder cfg.onPointerUp)
@@ -925,6 +926,7 @@ renderCityPreview cfg =
         , Attr.height h
         , Attr.class "block w-full h-full cursor-grab active:cursor-grabbing"
         , Attr.attribute "data-testid" "city-preview-canvas"
+        , Attr.attribute "data-webgl-release" ""
         , Html.Events.on "mousedown" (mousePosDecoder cfg.onMouseDown)
         , Html.Events.on "mousemove" (mousePosDecoder cfg.onMouseMove)
         , Html.Events.onMouseUp cfg.onMouseUp
