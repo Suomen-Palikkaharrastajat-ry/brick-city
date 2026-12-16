@@ -11,6 +11,7 @@ import {
 import { DEFAULT_SIGNALING_URL } from './vendor/packages/brick-frame-game/runtime/share.js'
 import { initWebglRelease } from './vendor/packages/brick-frame-viewport/runtime/webgl-release.js'
 import { installBufferCache } from './vendor/packages/brick-frame-viewport/runtime/webgl-buffer-cache.js'
+import { detectInitialQuality, initQualityMonitor } from './vendor/packages/brick-frame-game/runtime/quality-monitor.js'
 import { createAudioEngine } from './audio.js'
 import {
   createCitySyncManager,
@@ -31,6 +32,11 @@ document.documentElement.lang = readLanguage()
 
 const coarsePointer =
   typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+
+// Adaptive graphics quality (`Game.Quality`): the saved tier, or one guessed
+// from the device; Elm gets it as a flag and steps it down under pressure.
+const QUALITY_STORAGE_KEY = 'palikkakehys.city.qualityTier'
+const initialQuality = detectInitialQuality({ storageKey: QUALITY_STORAGE_KEY, safeMode: false })
 
 const initialHash = window.location.hash ?? ''
 const initialRoomId = parseCityRoomFromHash(initialHash)
@@ -57,6 +63,7 @@ const runtime = initBricksRuntime({
   loadModelInJs: false,
   extraFlags: {
     coarsePointer,
+    qualityTier: initialQuality,
     language: readLanguage(),
     savedAudioMuted,
     savedCityJson: readStoredCityJson(),
@@ -81,6 +88,17 @@ setupGameRuntime(ports, {
 
 setupGamepad(ports, {
   audioEngine,
+})
+
+// Persists the tier Elm steps down to and polls heap pressure. City keeps up
+// to ~96 compiled lots of three meshes each in the buffer cache, so the cache's
+// mesh count (`bufferCache`) would trip the phone threshold on its own; only
+// the JS heap counts here. The city has no low-memory audio mode, so
+// `onLowMemory` is left at its no-op default.
+initQualityMonitor(ports, {
+  storageKey: QUALITY_STORAGE_KEY,
+  initialTier: initialQuality,
+  bufferCache: null,
 })
 
 // Free the WebGL context of a city or main-menu canvas Elm has dropped

@@ -27,6 +27,7 @@ import Dict
 import Expect
 import Game.Gamepad as Gamepad
 import Game.MoveMode exposing (StepSize(..))
+import Game.Quality exposing (QualityTier(..))
 import Html exposing (Html)
 import Html.Attributes as Attr
 import I18n exposing (Language(..))
@@ -71,6 +72,8 @@ baseFlags =
     , language = "fi"
     , supportsPointerEvents = True
     , baseUrl = "https://kaupunki.palikkaharrastajat.fi/"
+    , coarsePointer = False
+    , qualityTier = "high"
     }
 
 
@@ -183,6 +186,8 @@ menuViewDataOf xbox focus withSaved =
     , camera = Render.resetCameraForCity city 768
     , time = 1.0
     , timeZone = Time.utc
+    , quality = High
+    , renderScale = 1.0
     , viewportWidth = 1280
     , viewportHeight = 800
     , newCityName = "Kaupunki"
@@ -236,6 +241,8 @@ cityViewHtmlOf xbox showTemplates tmplCursor modal mCursor =
         , time = 0
         , width = 1280
         , height = 800
+        , quality = High
+        , renderScale = 1.0
         , xboxConnected = xbox
         , templateCursor = tmplCursor
         , modalCursor = mCursor

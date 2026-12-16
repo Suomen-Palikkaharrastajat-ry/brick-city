@@ -15,6 +15,9 @@ Orchestrates:
     (`#/city/:roomId`) via `city-sync.js`.
   - LDraw part fetching & caching (`Game.PartLoading`) plus GPU mesh compilation
     (`City.Mesh`).
+  - Adaptive graphics quality (`Game.Quality` tiers and the `Game.FrameGuard`
+    render scale) for the city and main-menu canvases, stepped down on
+    sustained slow frames or memory pressure (`quality-monitor.js`).
 
 -}
 
@@ -31,9 +34,11 @@ import City.Templates as Templates exposing (CityPreset(..), Template)
 import City.Types exposing (CityGrid, CityRoom, LotCoord, LotElement, RoomConnection(..), RoomRole(..), ViewMode(..), hashLdrawText)
 import Dict
 import EmbeddedParts
+import Game.FrameGuard as FrameGuard exposing (FrameGuard)
 import Game.Gamepad as Gamepad
 import Game.PartLoading as PartLoading
 import Game.Ports as GamePorts
+import Game.Quality as Quality exposing (QualityTier)
 import Html exposing (Html)
 import Http
 import I18n exposing (Language(..))
@@ -67,6 +72,8 @@ type alias Flags =
     , language : String
     , supportsPointerEvents : Bool
     , baseUrl : String
+    , coarsePointer : Bool
+    , qualityTier : String
     }
 
 
@@ -122,6 +129,10 @@ type alias Model =
     , menuFocus : MenuFocus
     , templateCursor : Int
     , modalCursor : Int
+    , coarsePointer : Bool
+    , quality : Maybe QualityTier
+    , frameGuard : FrameGuard
+    , frameMonitor : Quality.FrameMonitor
     }
 
 
@@ -196,6 +207,8 @@ type Msg
     | ToggleMute
     | BuildMsg Build.Msg
     | GamepadUpdated Gamepad.State
+    | QualityLoaded String
+    | QualityStepDown String
 
 
 {-| Elm program entry point.
@@ -376,7 +389,18 @@ init flags =
                     FocusStartNew
             , templateCursor = 0
             , modalCursor = 0
+            , coarsePointer = flags.coarsePointer
+            , quality = Quality.fromString flags.qualityTier
+            , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling initialQuality) FrameGuard.init
+            , frameMonitor = Quality.initMonitor
             }
+
+        initialQuality =
+            Quality.initialTier
+                { safeMode = False
+                , isMobile = flags.coarsePointer
+                , detected = Quality.fromString flags.qualityTier
+                }
 
         ( refreshed, fetchCmd ) =
             refreshCityMeshes baseModel
@@ -384,6 +408,76 @@ init flags =
     ( refreshed
     , Cmd.batch [ fetchCmd, Task.perform GotTimeZone Time.here ]
     )
+
+
+{-| The quality tier in effect: the detected or stepped-down tier, never
+`High` on a touch device (`Quality.initialTier`).
+-}
+effectiveQuality : Model -> QualityTier
+effectiveQuality model =
+    Quality.initialTier
+        { safeMode = False
+        , isMobile = model.coarsePointer
+        , detected = model.quality
+        }
+
+
+{-| Canvas render scale (per side) chosen by the `Game.FrameGuard`.
+-}
+renderScaleOf : Model -> Float
+renderScaleOf model =
+    toFloat (FrameGuard.scaled model.frameGuard 1000) / 1000
+
+
+{-| Feed one raw animation frame (`dtMs`, unclamped) to the frame guard and
+the quality monitor. Only frames of the city and main-menu canvases count,
+and only while no modal covers them: the lot editor (`Pages.Build`) has its
+own canvas, and a modal-covered or idle view says nothing about the city's
+cost. A proactive step-down lowers the tier, caps the render scale and tells
+`quality-monitor.js` to remember the tier.
+-}
+recordCanvasFrame : Float -> Model -> ( Model, Cmd Msg )
+recordCanvasFrame dtMs model =
+    let
+        canvasVisible : Bool
+        canvasVisible =
+            (model.viewMode == CityPage || model.viewMode == MainMenuPage) && model.openModal == NoModal
+    in
+    if not canvasVisible then
+        ( model, Cmd.none )
+
+    else
+        let
+            nextGuard : FrameGuard
+            nextGuard =
+                FrameGuard.record dtMs model.frameGuard
+
+            renderScale : Float
+            renderScale =
+                toFloat (FrameGuard.scaled nextGuard 1000) / 1000
+
+            ( nextMonitor, shouldStepDown ) =
+                Quality.recordFrame dtMs renderScale model.frameMonitor
+
+            currentTier : QualityTier
+            currentTier =
+                effectiveQuality model
+
+            nextTier : QualityTier
+            nextTier =
+                Quality.stepDown currentTier
+        in
+        if shouldStepDown && nextTier /= currentTier then
+            ( { model
+                | quality = Just nextTier
+                , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling nextTier) nextGuard
+                , frameMonitor = nextMonitor
+              }
+            , GamePorts.qualityTierChanged (Quality.toString nextTier)
+            )
+
+        else
+            ( { model | frameGuard = nextGuard, frameMonitor = nextMonitor }, Cmd.none )
 
 
 displayedMenuCity : Model -> CityGrid
@@ -631,8 +725,11 @@ update msg model =
 
                         _ ->
                             model.builder
+
+                ( qualityModel, qualityCmd ) =
+                    recordCanvasFrame dtMs model
             in
-            ( { model
+            ( { qualityModel
                 | time = model.time + dt
                 , toast = nextToast
                 , shareCopiedTimer = nextCopiedTimer
@@ -640,8 +737,46 @@ update msg model =
                 , menuCamera = nextMenuCam
                 , builder = nextBuilder
               }
+            , qualityCmd
+            )
+
+        QualityLoaded raw ->
+            let
+                tier : QualityTier
+                tier =
+                    Quality.initialTier
+                        { safeMode = False
+                        , isMobile = model.coarsePointer
+                        , detected = Quality.fromString raw
+                        }
+            in
+            ( { model
+                | quality = Just tier
+                , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling tier) model.frameGuard
+              }
             , Cmd.none
             )
+
+        QualityStepDown _ ->
+            let
+                current : QualityTier
+                current =
+                    effectiveQuality model
+
+                nextTier : QualityTier
+                nextTier =
+                    Quality.stepDown current
+            in
+            if nextTier == current then
+                ( model, Cmd.none )
+
+            else
+                ( { model
+                    | quality = Just nextTier
+                    , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling nextTier) model.frameGuard
+                  }
+                , GamePorts.qualityTierChanged (Quality.toString nextTier)
+                )
 
         GotTimeZone tz ->
             ( { model | timeZone = tz }, Cmd.none )
@@ -2247,6 +2382,8 @@ view model =
                 , camera = model.menuCamera
                 , time = model.time
                 , timeZone = model.timeZone
+                , quality = effectiveQuality model
+                , renderScale = renderScaleOf model
                 , viewportWidth = model.viewportWidth
                 , viewportHeight = model.viewportHeight
                 , newCityName = model.menuCityName
@@ -2308,6 +2445,8 @@ view model =
                 , time = model.time
                 , width = model.viewportWidth
                 , height = model.viewportHeight
+                , quality = effectiveQuality model
+                , renderScale = renderScaleOf model
                 , xboxConnected = Gamepad.isConnected model.gamepad
                 , templateCursor = model.templateCursor
                 , modalCursor = model.modalCursor
@@ -2360,6 +2499,8 @@ subscriptions model =
         , GamePorts.hashChanged HashChanged
         , GamePorts.gamepadState GamepadUpdated
         , GamePorts.fullscreenChanged FullscreenChanged
+        , GamePorts.qualityLoaded QualityLoaded
+        , GamePorts.qualityStepDown QualityStepDown
         , Browser.Events.onAnimationFrameDelta AnimationTick
         , Ports.cityRoomStateChanged RoomStateChanged
         , Ports.cityRemoteSnapshot RemoteSnapshotReceived

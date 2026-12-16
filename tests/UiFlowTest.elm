@@ -20,6 +20,7 @@ import City.Templates as Templates
 import City.Types exposing (CityGrid, CityRoom, CityStats, ElementCategory(..), LotCoord, LotElement, RoomConnection(..), RoomRole(..))
 import Dict
 import Expect
+import Game.Quality exposing (QualityTier(..))
 import Html.Attributes as Attr
 import I18n exposing (Language(..))
 import LDraw.Document as Document
@@ -146,6 +147,8 @@ mockCityViewData :
     , time : Float
     , width : Int
     , height : Int
+    , quality : QualityTier
+    , renderScale : Float
     , xboxConnected : Bool
     , templateCursor : Int
     , modalCursor : Int
@@ -181,6 +184,8 @@ mockCityViewData =
     , time = 0.0
     , width = 1280
     , height = 800
+    , quality = High
+    , renderScale = 1.0
     , xboxConnected = False
     , templateCursor = 0
     , modalCursor = 0
@@ -218,6 +223,8 @@ offlineCityViewData :
     , time : Float
     , width : Int
     , height : Int
+    , quality : QualityTier
+    , renderScale : Float
     , xboxConnected : Bool
     , templateCursor : Int
     , modalCursor : Int
@@ -243,6 +250,8 @@ baseFlags =
     , language = "fi"
     , supportsPointerEvents = True
     , baseUrl = "https://kaupunki.palikkaharrastajat.fi"
+    , coarsePointer = False
+    , qualityTier = "high"
     }
 
 

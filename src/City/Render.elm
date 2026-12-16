@@ -31,6 +31,11 @@ Performance optimizations:
     background lots switch to stud-free `lodTriangleMesh`, and expensive
     alpha-blended `EdgeShader` passes (plus unused `conditionalEntity` passes)
     are omitted on distant lots and unhighlighted empty grass parcels.
+  - **Adaptive quality tiers** (`Game.Quality`): the drawing buffer follows
+    the `Game.FrameGuard` render scale while the canvas keeps its CSS size
+    (picking and screen-space LOD stay in CSS pixels); below `High` at full
+    scale, antialiasing is off, distant lots switch to LOD sooner, and edge
+    lines are thinned (`Balanced`) or kept only on highlighted lots (`Low`).
   - **Pass-batched draw order + BFC**: all opaque surface entities render
     together with `WebGL.Settings.cullFace WebGL.Settings.back` before all
     foreground edge entities, minimizing WebGL shader program and blend/depth
@@ -43,6 +48,7 @@ import City.Mesh as Mesh exposing (LotMesh, MeshCache)
 import City.Types exposing (CityGrid, LotCoord, PeerPresence)
 import Dict
 import Game.BrickLook as BrickLook
+import Game.Quality as Quality exposing (QualityTier(..))
 import Html exposing (Html)
 import Html.Attributes as Attr
 import Html.Events
@@ -418,21 +424,66 @@ rotateLotCenter rotation cx cz localCenter =
 
 {-| Choose distance LOD (`useLod`: switch to `NoStuds` mesh) and smooth edge
 line width (`edgeWidth <= 0.3` skips the `EdgeShader` pass) for a lot from its
-projected width in screen pixels.
+projected width in screen pixels, the quality tier and the current render
+scale.
+
+At `High` and full render scale (`Quality.edgeShaderEnabled`) every lot gets
+full detail. Otherwise highlighted lots keep their edges and full mesh, while
+the rest switch to LOD sooner on `Balanced` and `Low` and only draw edges once
+they are closer; `Low` drops the edges of every lot that is not highlighted.
+
 -}
-lotDetailFor : { isEmpty : Bool, isHighlighted : Bool, lotScreenPx : Float } -> { useLod : Bool, edgeWidth : Float }
+lotDetailFor :
+    { isEmpty : Bool
+    , isHighlighted : Bool
+    , lotScreenPx : Float
+    , quality : QualityTier
+    , renderScale : Float
+    }
+    -> { useLod : Bool, edgeWidth : Float }
 lotDetailFor info =
+    let
+        fullEdges : Bool
+        fullEdges =
+            Quality.edgeShaderEnabled info.quality info.renderScale
+
+        lodScale : Float
+        lodScale =
+            case info.quality of
+                High ->
+                    1.0
+
+                Balanced ->
+                    1.3
+
+                Low ->
+                    1.6
+
+        backgroundEdges : Bool
+        backgroundEdges =
+            info.quality /= Low
+    in
     if info.isEmpty then
         let
+            useLod : Bool
             useLod =
-                not info.isHighlighted && info.lotScreenPx < 130.0
+                not info.isHighlighted && info.lotScreenPx < 130.0 * lodScale
 
+            rampStart : Float
+            rampStart =
+                if fullEdges then
+                    180.0
+
+                else
+                    240.0
+
+            edgeWidth : Float
             edgeWidth =
                 if info.isHighlighted && info.lotScreenPx > 80.0 then
                     1.2
 
-                else if info.lotScreenPx > 180.0 then
-                    clamp 0.0 1.2 ((info.lotScreenPx - 180.0) / 60.0 * 1.2)
+                else if backgroundEdges && info.lotScreenPx > rampStart then
+                    clamp 0.0 1.2 ((info.lotScreenPx - rampStart) / 60.0 * 1.2)
 
                 else
                     0.0
@@ -441,15 +492,28 @@ lotDetailFor info =
 
     else
         let
+            useLod : Bool
             useLod =
-                not info.isHighlighted && info.lotScreenPx < 85.0
+                not info.isHighlighted && info.lotScreenPx < 85.0 * lodScale
 
+            rampStart : Float
+            rampStart =
+                if fullEdges then
+                    95.0
+
+                else
+                    130.0
+
+            edgeWidth : Float
             edgeWidth =
                 if info.isHighlighted then
                     clamp 0.0 1.4 ((info.lotScreenPx - 45.0) / 45.0 * 1.4)
 
+                else if backgroundEdges then
+                    clamp 0.0 1.4 ((info.lotScreenPx - rampStart) / 55.0 * 1.4)
+
                 else
-                    clamp 0.0 1.4 ((info.lotScreenPx - 95.0) / 55.0 * 1.4)
+                    0.0
         in
         { useLod = useLod, edgeWidth = edgeWidth }
 
@@ -683,6 +747,8 @@ buildCityEntities :
     , time : Float
     , width : Int
     , height : Int
+    , quality : QualityTier
+    , renderScale : Float
     }
     -> List Entity
 buildCityEntities cfg =
@@ -746,6 +812,8 @@ buildCityEntities cfg =
                 , projScaleY = projScaleY
                 , viewportW = wFloat
                 , viewportH = hFloat
+                , quality = cfg.quality
+                , renderScale = cfg.renderScale
                 }
 
         hoverEntities =
@@ -802,6 +870,8 @@ renderCityCanvas :
     , time : Float
     , width : Int
     , height : Int
+    , quality : QualityTier
+    , renderScale : Float
     , onPointerDown : Float -> Float -> Int -> Bool -> msg
     , onPointerMove : Float -> Float -> msg
     , onPointerUp : Float -> Float -> msg
@@ -829,6 +899,8 @@ renderCityCanvas cfg =
                 , time = cfg.time
                 , width = w
                 , height = h
+                , quality = cfg.quality
+                , renderScale = cfg.renderScale
                 }
 
         pointerDownDecoder =
@@ -848,13 +920,9 @@ renderCityCanvas cfg =
                 |> Decode.map (\dy -> ( cfg.onWheel dy, True ))
     in
     WebGL.toHtmlWith
-        [ WebGL.alpha False
-        , WebGL.depth 1
-        , WebGL.antialias
-        , WebGL.clearColor 0.06 0.12 0.2 1.0
-        ]
-        [ Attr.width w
-        , Attr.height h
+        (canvasOptions cfg.quality cfg.renderScale)
+        [ Attr.width (scaledSize cfg.renderScale w)
+        , Attr.height (scaledSize cfg.renderScale h)
         , Attr.class "block w-full h-full touch-none cursor-grab active:cursor-grabbing"
         , Attr.attribute "data-testid" "city-webgl-canvas"
         , Attr.attribute "data-webgl-release" ""
@@ -879,6 +947,8 @@ renderCityPreview :
     , time : Float
     , width : Int
     , height : Int
+    , quality : QualityTier
+    , renderScale : Float
     , onMouseDown : Float -> Float -> msg
     , onMouseMove : Float -> Float -> msg
     , onMouseUp : msg
@@ -905,6 +975,8 @@ renderCityPreview cfg =
                 , time = cfg.time
                 , width = w
                 , height = h
+                , quality = cfg.quality
+                , renderScale = cfg.renderScale
                 }
 
         mousePosDecoder fn =
@@ -917,13 +989,9 @@ renderCityPreview cfg =
                 |> Decode.map (\dy -> ( cfg.onWheel dy, True ))
     in
     WebGL.toHtmlWith
-        [ WebGL.alpha False
-        , WebGL.depth 1
-        , WebGL.antialias
-        , WebGL.clearColor 0.06 0.12 0.2 1.0
-        ]
-        [ Attr.width w
-        , Attr.height h
+        (canvasOptions cfg.quality cfg.renderScale)
+        [ Attr.width (scaledSize cfg.renderScale w)
+        , Attr.height (scaledSize cfg.renderScale h)
         , Attr.class "block w-full h-full cursor-grab active:cursor-grabbing"
         , Attr.attribute "data-testid" "city-preview-canvas"
         , Attr.attribute "data-webgl-release" ""
@@ -934,6 +1002,38 @@ renderCityPreview cfg =
         , Html.Events.preventDefaultOn "wheel" wheelDecoder
         ]
         entities
+
+
+{-| WebGL context options for a city canvas. Antialiasing is only requested
+at `High` and full render scale, like the race and sailing views; it takes
+effect when Elm creates the canvas.
+-}
+canvasOptions : QualityTier -> Float -> List WebGL.Option
+canvasOptions quality renderScale =
+    if Quality.edgeShaderEnabled quality renderScale then
+        [ WebGL.alpha False
+        , WebGL.depth 1
+        , WebGL.antialias
+        , WebGL.clearColor 0.06 0.12 0.2 1.0
+        ]
+
+    else
+        [ WebGL.alpha False
+        , WebGL.depth 1
+        , WebGL.clearColor 0.06 0.12 0.2 1.0
+        ]
+
+
+{-| Drawing-buffer size (per side) at the `Game.FrameGuard` render scale; the
+canvas keeps its CSS size, so the browser stretches the smaller buffer.
+-}
+scaledSize : Float -> Int -> Int
+scaledSize renderScale size =
+    if renderScale >= 1 then
+        size
+
+    else
+        max 1 (round (toFloat size * renderScale))
 
 
 collectLotPasses :
@@ -948,6 +1048,8 @@ collectLotPasses :
     , projScaleY : Float
     , viewportW : Float
     , viewportH : Float
+    , quality : QualityTier
+    , renderScale : Float
     }
     -> ( List Entity, List Entity )
 collectLotPasses ctx =
@@ -996,6 +1098,8 @@ collectLotPasses ctx =
                             { isEmpty = isEmpty
                             , isHighlighted = isHighlighted
                             , lotScreenPx = lotScreenPx
+                            , quality = ctx.quality
+                            , renderScale = ctx.renderScale
                             }
 
                     modelMat =

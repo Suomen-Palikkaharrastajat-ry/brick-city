@@ -20,6 +20,7 @@ import City.Templates as Templates
 import City.Types exposing (CityGrid, ElementCategory(..), LotCoord, LotElement, hashLdrawText)
 import Dict
 import Expect exposing (Expectation)
+import Game.Quality exposing (QualityTier(..))
 import I18n exposing (Language(..))
 import LDraw.Document as Document
 import LDraw.Parser as Parser
@@ -331,6 +332,8 @@ lotDetailLodSwitchingTests =
                             { isEmpty = False
                             , isHighlighted = False
                             , lotScreenPx = 60.0
+                            , quality = High
+                            , renderScale = 1.0
                             }
                 in
                 Expect.all
@@ -346,6 +349,8 @@ lotDetailLodSwitchingTests =
                             { isEmpty = False
                             , isHighlighted = False
                             , lotScreenPx = 150.0
+                            , quality = High
+                            , renderScale = 1.0
                             }
                 in
                 Expect.all
@@ -361,6 +366,8 @@ lotDetailLodSwitchingTests =
                             { isEmpty = False
                             , isHighlighted = True
                             , lotScreenPx = 60.0
+                            , quality = High
+                            , renderScale = 1.0
                             }
                 in
                 Expect.all
@@ -376,6 +383,8 @@ lotDetailLodSwitchingTests =
                             { isEmpty = True
                             , isHighlighted = False
                             , lotScreenPx = 100.0
+                            , quality = High
+                            , renderScale = 1.0
                             }
                 in
                 Expect.all
@@ -391,11 +400,87 @@ lotDetailLodSwitchingTests =
                             { isEmpty = True
                             , isHighlighted = False
                             , lotScreenPx = 200.0
+                            , quality = High
+                            , renderScale = 1.0
                             }
                 in
                 Expect.all
                     [ \_ -> Expect.equal False detail.useLod
                     , \_ -> Expect.greaterThan 0.3 detail.edgeWidth
+                    ]
+                    ()
+        , test "Balanced tier keeps edges on highlighted lots but starts background edges later" <|
+            \_ ->
+                let
+                    detailFor highlighted px =
+                        Render.lotDetailFor
+                            { isEmpty = False
+                            , isHighlighted = highlighted
+                            , lotScreenPx = px
+                            , quality = Balanced
+                            , renderScale = 1.0
+                            }
+                in
+                Expect.all
+                    [ \_ -> Expect.greaterThan 0.3 (detailFor True 120.0).edgeWidth
+                    , \_ -> Expect.within (Expect.Absolute 0.01) 0.0 (detailFor False 120.0).edgeWidth
+                    , \_ -> Expect.greaterThan 0.3 (detailFor False 200.0).edgeWidth
+                    , \_ -> Expect.equal True (detailFor False 100.0).useLod
+                    ]
+                    ()
+        , test "High tier at a reduced render scale thins background edges like Balanced" <|
+            \_ ->
+                let
+                    detail =
+                        Render.lotDetailFor
+                            { isEmpty = False
+                            , isHighlighted = False
+                            , lotScreenPx = 120.0
+                            , quality = High
+                            , renderScale = 0.85
+                            }
+                in
+                Expect.all
+                    [ \_ -> Expect.equal False detail.useLod
+                    , \_ -> Expect.within (Expect.Absolute 0.01) 0.0 detail.edgeWidth
+                    ]
+                    ()
+        , test "Low tier drops background edges and keeps highlighted edges" <|
+            \_ ->
+                let
+                    detailFor highlighted isEmpty =
+                        Render.lotDetailFor
+                            { isEmpty = isEmpty
+                            , isHighlighted = highlighted
+                            , lotScreenPx = 400.0
+                            , quality = Low
+                            , renderScale = 0.7
+                            }
+                in
+                Expect.all
+                    [ \_ -> Expect.within (Expect.Absolute 0.01) 0.0 (detailFor False False).edgeWidth
+                    , \_ -> Expect.within (Expect.Absolute 0.01) 0.0 (detailFor False True).edgeWidth
+                    , \_ -> Expect.greaterThan 0.3 (detailFor True False).edgeWidth
+                    , \_ -> Expect.greaterThan 0.3 (detailFor True True).edgeWidth
+                    , \_ -> Expect.equal False (detailFor False False).useLod
+                    ]
+                    ()
+        , test "Low tier switches buildings to LOD sooner than High" <|
+            \_ ->
+                let
+                    useLodAt quality =
+                        (Render.lotDetailFor
+                            { isEmpty = False
+                            , isHighlighted = False
+                            , lotScreenPx = 120.0
+                            , quality = quality
+                            , renderScale = 1.0
+                            }
+                        ).useLod
+                in
+                Expect.all
+                    [ \_ -> Expect.equal False (useLodAt High)
+                    , \_ -> Expect.equal True (useLodAt Low)
                     ]
                     ()
         ]

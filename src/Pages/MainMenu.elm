@@ -35,6 +35,7 @@ import Component.Navbar as Navbar
 import DesignTokens.Colors as Brand
 import Dict
 import FeatherIcons
+import Game.Quality exposing (QualityTier)
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, h2, input, label, p, section, span, text)
 import Html.Attributes as Attr
@@ -96,6 +97,8 @@ type alias MainMenuViewData =
     , camera : Camera
     , time : Float
     , timeZone : Time.Zone
+    , quality : QualityTier
+    , renderScale : Float
     , viewportWidth : Int
     , viewportHeight : Int
     , newCityName : String
@@ -411,6 +414,8 @@ viewPreviewHero data actions heroWidth heroHeight =
             , time = data.time
             , width = heroWidth
             , height = heroHeight
+            , quality = data.quality
+            , renderScale = data.renderScale
             , onMouseDown = actions.onMouseDown
             , onMouseMove = actions.onMouseMove
             , onMouseUp = actions.onMouseUp

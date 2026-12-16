@@ -30,6 +30,7 @@ import City.Types exposing (CityGrid, CityRoom, CityStats, ElementCategory(..), 
 import DesignTokens.Colors as Brand
 import Dict
 import FeatherIcons
+import Game.Quality exposing (QualityTier)
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, img, input, p, span, text)
 import Html.Attributes as Attr
@@ -124,6 +125,8 @@ viewCity :
     , time : Float
     , width : Int
     , height : Int
+    , quality : QualityTier
+    , renderScale : Float
     , xboxConnected : Bool
     , templateCursor : Int
     , modalCursor : Int
@@ -157,6 +160,8 @@ viewCity cfg =
             , time = cfg.time
             , width = cfg.width
             , height = cfg.height
+            , quality = cfg.quality
+            , renderScale = cfg.renderScale
             , onPointerDown = cfg.actions.onPointerDown
             , onPointerMove = cfg.actions.onPointerMove
             , onPointerUp = cfg.actions.onPointerUp

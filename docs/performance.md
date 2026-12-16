@@ -68,6 +68,15 @@ In naive WebGL renderers:
   All utilize pre-compiled static `WebGL.Mesh` CAFs driven by uniform transforms (`u_matrix`) and tint colors (`u_color`).
 - **Pass Batching**: Surface entities render in one batch sharing vertex and fragment shaders, followed by the alpha-blended `EdgeShader` pass only for foreground lots with `edgeWidth > 0.3`.
 
+### 2.6 Adaptive Quality Tiers, Render Scale & GPU Buffer Lifetime
+Brick City shares the race and sailing games' adaptive graphics layer from `brick-frame-game`:
+
+- **Quality tiers (`Game.Quality`)**: `High`, `Balanced`, `Low`. `main.js` picks the starting tier with `detectInitialQuality` (saved choice in `localStorage['palikkakehys.city.qualityTier']`, else `deviceMemory` / `hardwareConcurrency` / coarse pointer) and passes it to Elm as the `qualityTier` flag. Touch devices never run `High` (`Quality.initialTier`).
+- **Render scale (`Game.FrameGuard`)**: while the city or main-menu canvas is on screen with no modal open, every raw animation-frame delta feeds `FrameGuard.record`. Sustained slow frames lower the drawing buffer in 0.15 steps down to 0.55 per side; fast frames step it back up to the tier's ceiling (`Quality.renderScaleCeiling`: 1.0 / 0.75 / 0.7). Only `Attr.width` / `Attr.height` of the canvas shrink: its CSS size, picking, `projScaleY` (screen-space LOD) and the `EdgeShader` viewport stay in CSS pixels.
+- **Proactive step-down**: `Quality.recordFrame` steps the tier down after 5 frame hitches (> 80 ms) or 4 s at a render scale ≤ 0.7, and `quality-monitor.js` sends `qualityStepDown` when the JS heap passes 75 % of its limit (`bufferCache: null`: City's ~96 cached lots × 3 meshes would trip the shared 120-mesh phone threshold on their own). A new tier is reported back with `qualityTierChanged` and saved for the next visit. The lot editor (`Pages.Build`) frames are never recorded.
+- **Per-tier lot detail (`City.Render.lotDetailFor`)**: at `High` and full scale (`Quality.edgeShaderEnabled`), unchanged. Otherwise highlighted (hovered/selected) lots keep full mesh and edges; other lots switch to LOD at 1.3× (`Balanced`) / 1.6× (`Low`) the projected-width thresholds, background edges ramp in from 130 px instead of 95 px (empty lots 240 px instead of 180 px), and `Low` drops them entirely. WebGL antialiasing is requested only when `edgeShaderEnabled` holds; it takes effect when Elm creates the canvas.
+- **GPU buffer lifetime**: `elm-explorations/webgl` never frees a drawn mesh's buffers. The `elmWebglBufferCache` Vite plugin (`webgl-kernel-patch.mjs`) plus `installBufferCache` (`webgl-buffer-cache.js`, default sweep timings on every tier so frustum-culled lots are not re-uploaded on every orbit) free the buffers of meshes left undrawn, and `initWebglRelease` loses the context of a `data-webgl-release` canvas once Elm drops it (switching between the main menu, city and lot editor).
+
 ---
 
 ## 3. Concrete Benchmarks & Micro-Metrics
@@ -112,7 +121,7 @@ The performance and caching architecture is verified by automated unit tests in 
 - **Lifecycle & Cache Re-use**: Asserts `refreshMeshes` requests missing catalog parts, compiles baseplate meshes, and achieves 100% cache hits on subsequent frames.
 - **Content-Addressed Deduplication**: Asserts identical lots share single compiled meshes and proves that modifying a single lot re-compiles only the altered `contentHash`.
 - **Dual-LOD Geometry Savings**: Verifies `lodTriangleMesh` strips studs and produces strictly fewer triangles than `triangleMesh`.
-- **Distance LOD & Edge Width**: Tests `Render.lotDetailFor` across foreground, background, and highlight conditions.
+- **Distance LOD & Edge Width**: Tests `Render.lotDetailFor` across foreground, background, and highlight conditions, and per quality tier / render scale.
 - **Frustum Culling**: Verifies `Render.visibleLotCoords` includes all lots when framing the city and culls 100% of lots when looking away.
 - **Quarter-Turn Rotation Invariance**: Asserts `Render.rotateLotCenter` matches `Mat4.transform (Render.lotModelMatrix cx cz rot)` to within `0.001` LDU across all 4 quarter-turns.
 - **BFC CCW Certification**: Confirms standard CCW models preserve GPU backface culling while non-BFC directives properly disable it.

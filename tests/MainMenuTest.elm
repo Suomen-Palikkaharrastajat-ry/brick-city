@@ -13,6 +13,7 @@ import City.Templates as Templates exposing (CityPreset(..))
 import City.Types exposing (CityGrid, CityRoom, RoomConnection(..), RoomRole(..))
 import Dict
 import Expect
+import Game.Quality exposing (QualityTier(..))
 import Html exposing (Html)
 import Html.Attributes as Attr
 import I18n exposing (Language(..))
@@ -122,6 +123,8 @@ baseViewData =
     , camera = mockCamera
     , time = 10.0
     , timeZone = Time.utc
+    , quality = High
+    , renderScale = 1.0
     , viewportWidth = 1280
     , viewportHeight = 800
     , newCityName = "Testikaupunki"
