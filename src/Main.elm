@@ -718,13 +718,17 @@ update msg model =
                     else
                         model.menuCamera
 
-                nextBuilder =
+                ( nextBuilder, builderCmd ) =
                     case ( model.viewMode, model.builder ) of
                         ( LotEditorPage, Just build ) ->
-                            Just (Build.tickGamepad dt pad build)
+                            let
+                                ( ticked, tickCmd ) =
+                                    Build.tickGamepad dt pad build
+                            in
+                            ( Just ticked, Cmd.map BuildMsg tickCmd )
 
                         _ ->
-                            model.builder
+                            ( model.builder, Cmd.none )
 
                 ( qualityModel, qualityCmd ) =
                     recordCanvasFrame dtMs model
@@ -737,7 +741,7 @@ update msg model =
                 , menuCamera = nextMenuCam
                 , builder = nextBuilder
               }
-            , qualityCmd
+            , Cmd.batch [ qualityCmd, builderCmd ]
             )
 
         QualityLoaded raw ->

@@ -15,6 +15,9 @@ module GamepadTest exposing (suite)
     `L3` step-size cycling (`Stud -> HalfStud -> Bit -> Stud`), template cursor
     apply, `B` deselect -> cancel, `Start` save (`Outcome.Saved`), and
     `tickGamepad` Right Stick camera orbit.
+  - `Pages.Build` + `Game.BuilderPad`: held direction auto-repeat after the
+    initial delay, repeat cleared on tab switch, row-aware wrapping template
+    cursor, and `LT` / `RT` zoom only without a selection.
 
 -}
 
@@ -531,6 +534,7 @@ suite =
 
                         orbited =
                             Build.tickGamepad 0.2 { connectedPad | rightX = 0.8, rightY = -0.4 } initBuild
+                                |> Tuple.first
 
                         ( tmplTab, _, _ ) =
                             Build.handleGamepad connectedPad
@@ -567,5 +571,104 @@ suite =
                                     Expect.fail "expected Start button in Pages.Build to save lot"
                         ]
                         ()
+            , builderPadTest
             ]
         ]
+
+
+builderOf : Int -> Build.Model
+builderOf width =
+    Build.init
+        { ldrawBase = "/raw"
+        , ldrawFallbackBase = "/raw"
+        , supportsPointerEvents = True
+        , language = Fi
+        , width = width
+        , height = 800
+        }
+        (LotCoord 1 1)
+        { name = "Torni"
+        , category = Custom
+        , templateId = Nothing
+        , document = Templates.emptyBaseplateDocument 71
+        }
+        |> Tuple.first
+        |> Build.setXboxConnected True
+
+
+builderPadTest : Test
+builderPadTest =
+    test "repeats held directions after a delay, clears the repeat on tab switch, walks the template grid by rows, and zooms on LT only without a selection" <|
+        \_ ->
+            let
+                initBuild : Build.Model
+                initBuild =
+                    builderOf 1280
+
+                holdRight : Gamepad.State
+                holdRight =
+                    { connectedPad | dpadRight = True }
+
+                ( pressed, _, _ ) =
+                    Build.handleGamepad holdRight { noEdges | dpadRight = True } initBuild
+
+                ( heldShort, _ ) =
+                    Build.tickGamepad 0.2 holdRight pressed
+
+                ( heldLong, _ ) =
+                    Build.tickGamepad 0.2 holdRight heldShort
+
+                ( tabSwitched, _, _ ) =
+                    Build.handleGamepad holdRight { noEdges | rb = True } pressed
+
+                ( tabHeld, _ ) =
+                    Build.tickGamepad 1.0 holdRight tabSwitched
+
+                toTemplates : Build.Model -> Build.Model
+                toTemplates m =
+                    List.foldl (\_ acc -> (\( x, _, _ ) -> x) (Build.handleGamepad connectedPad { noEdges | rb = True } acc)) m (List.range 1 3)
+
+                tmplTab : Build.Model
+                tmplTab =
+                    toTemplates initBuild
+
+                templateCount : Int
+                templateCount =
+                    List.length Templates.all
+
+                ( tmplDown, _, _ ) =
+                    Build.handleGamepad connectedPad { noEdges | dpadDown = True } tmplTab
+
+                ( tmplLeft, _, _ ) =
+                    Build.handleGamepad connectedPad { noEdges | dpadLeft = True } tmplTab
+
+                ( narrowDown, _, _ ) =
+                    Build.handleGamepad connectedPad { noEdges | dpadDown = True } (toTemplates (builderOf 400))
+
+                ( zoomed, _ ) =
+                    Build.tickGamepad 0.2 { connectedPad | lt = 1.0 } initBuild
+
+                ( added, _, _ ) =
+                    Build.handleGamepad connectedPad { noEdges | a = True } initBuild
+
+                ( zoomedSelected, _ ) =
+                    Build.tickGamepad 0.2 { connectedPad | lt = 1.0 } added
+
+                distanceOf : Build.Model -> Float
+                distanceOf m =
+                    m.studio.viewport.camera.distance
+            in
+            Expect.all
+                [ \_ -> Expect.notEqual initBuild.activePart pressed.activePart
+                , \_ -> Expect.equal pressed.activePart heldShort.activePart
+                , \_ -> Expect.notEqual heldShort.activePart heldLong.activePart
+                , \_ -> Expect.equal Nothing tabSwitched.gamepadRepeat
+                , \_ -> Expect.equal tabSwitched.activePart tabHeld.activePart
+                , \_ -> Expect.equal TemplatesTab tmplTab.activeTab
+                , \_ -> Expect.equal (min 3 (templateCount - 1)) tmplDown.drawerCursor
+                , \_ -> Expect.equal (templateCount - 1) tmplLeft.drawerCursor
+                , \_ -> Expect.equal 1 narrowDown.drawerCursor
+                , \_ -> Expect.greaterThan 0.001 (abs (distanceOf zoomed - distanceOf initBuild))
+                , \_ -> Expect.within (Expect.Absolute 0.0001) (distanceOf added) (distanceOf zoomedSelected)
+                ]
+                ()

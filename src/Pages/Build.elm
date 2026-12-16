@@ -30,6 +30,9 @@ Wraps `Studio.Core` with:
   - Organized tabbed bottom dock with drawers for Microscale Bricks,
     Plates/Tiles, SNOT/Slopes, and Starter Templates, plus inline search and
     16 architectural & trans-glass colours.
+  - Xbox controller support with held `Left Stick` / `D-Pad` auto-repeat, a
+    row-aware template cursor that scrolls into view, and `LT` / `RT` zoom
+    when nothing is selected (`Game.BuilderPad`).
   - Instant Undo/Redo and `Studio.Health` Tidy Up actions accessible right in
     the dock toolbar without cluttering the 3D canvas, plus clean Import/Share
     and Lot Limits modal overlays.
@@ -46,6 +49,7 @@ import City.Types exposing (ElementCategory, LotCoord)
 import DesignTokens.Colors as Brand
 import Dict exposing (Dict)
 import FeatherIcons
+import Game.BuilderPad as BuilderPad exposing (GamepadRepeat, RepeatDir(..), RepeatSource(..))
 import Game.Gamepad as Gamepad
 import Game.MoveMode as MoveMode exposing (StepSize(..))
 import Game.Ports as GamePorts
@@ -107,6 +111,7 @@ type alias Model =
     , xboxConnected : Bool
     , stepSize : StepSize
     , drawerCursor : Int
+    , gamepadRepeat : Maybe GamepadRepeat
     }
 
 
@@ -238,6 +243,7 @@ init config coord initial =
             , xboxConnected = False
             , stepSize = Stud
             , drawerCursor = 0
+            , gamepadRepeat = Nothing
             }
 
         ( sized, sizeCmd ) =
@@ -1822,7 +1828,8 @@ partButton model entry =
 
         focusedAttrs =
             if model.xboxConnected && entry.file == model.activePart then
-                [ Attr.style "outline" ("3px solid " ++ Brand.legoYellow)
+                [ BuilderPad.cursorAttribute
+                , Attr.style "outline" ("3px solid " ++ Brand.legoYellow)
                 , Attr.style "outline-offset" "2px"
                 , Attr.style "box-shadow" "0 0 12px rgba(250, 200, 10, 0.45)"
                 ]
@@ -1865,7 +1872,8 @@ templatesDrawerBody model =
 
                 cursorAttrs =
                     if model.xboxConnected && idx == cursorIdx then
-                        [ Attr.style "outline" ("3px solid " ++ Brand.legoYellow)
+                        [ BuilderPad.cursorAttribute
+                        , Attr.style "outline" ("3px solid " ++ Brand.legoYellow)
                         , Attr.style "outline-offset" "2px"
                         , Attr.style "box-shadow" "0 0 12px rgba(250, 200, 10, 0.45)"
                         ]
@@ -2100,22 +2108,279 @@ setXboxConnected connected model =
     { model | xboxConnected = connected }
 
 
-{-| Smoothly orbit the 3D builder camera from the Xbox Right Stick.
+{-| Smoothly orbit the 3D builder camera from the Xbox Right Stick, zoom it
+with the analog `LT` / `RT` triggers while a part drawer is open and nothing is
+selected (with a selection they raise and lower it, see `handleGamepad`), and
+repeat held `Left Stick` / `D-Pad` directions (see `Game.BuilderPad`).
 -}
-tickGamepad : Float -> Gamepad.State -> Model -> Model
+tickGamepad : Float -> Gamepad.State -> Model -> ( Model, Cmd Msg )
 tickGamepad dtSec pad model =
-    if not pad.connected || (abs pad.rightX < 0.05 && abs pad.rightY < 0.05) then
-        model
+    if not pad.connected then
+        ( { model | gamepadRepeat = Nothing }, Cmd.none )
 
     else
         let
+            yawDelta : Float
             yawDelta =
-                pad.rightX * dtSec * 2.4
+                if abs pad.rightX >= 0.05 then
+                    pad.rightX * dtSec * 2.4
 
+                else
+                    0
+
+            pitchDelta : Float
             pitchDelta =
-                -pad.rightY * dtSec * 1.8
+                if abs pad.rightY >= 0.05 then
+                    -pad.rightY * dtSec * 1.8
+
+                else
+                    0
+
+            canZoom : Bool
+            canZoom =
+                isPartDrawerTab model.activeTab && not (Core.hasSelection model.studio)
+
+            ltEff : Float
+            ltEff =
+                if canZoom && pad.lt > 0.08 then
+                    pad.lt
+
+                else
+                    0
+
+            rtEff : Float
+            rtEff =
+                if canZoom && pad.rt > 0.08 then
+                    pad.rt
+
+                else
+                    0
+
+            zoomAxis : Float
+            zoomAxis =
+                ltEff - rtEff
+
+            zoomRatio : Float
+            zoomRatio =
+                if abs zoomAxis > 0.001 then
+                    e ^ (zoomAxis * dtSec * 1.4)
+
+                else
+                    0
+
+            camModel : Model
+            camModel =
+                if yawDelta /= 0 || pitchDelta /= 0 || zoomRatio /= 0 then
+                    { model | studio = Core.orbitCamera yawDelta pitchDelta zoomRatio model.studio }
+
+                else
+                    model
+
+            ( nextRepeat, stepDir ) =
+                BuilderPad.tick dtSec pad camModel.gamepadRepeat
+
+            repeated : Model
+            repeated =
+                { camModel | gamepadRepeat = nextRepeat }
         in
-        { model | studio = Core.orbitCamera yawDelta pitchDelta 0 model.studio }
+        case stepDir of
+            Just ( src, dir ) ->
+                let
+                    ( stepped, cmd, _ ) =
+                        applyDirectionStep src dir repeated
+                in
+                ( stepped, cmd )
+
+            Nothing ->
+                ( repeated, Cmd.none )
+
+
+{-| Columns of the template card grid (`grid-cols-1 sm:grid-cols-2
+lg:grid-cols-3` in `templatesDrawerBody`), so `Up` / `Down` move a row.
+-}
+templateCols : Model -> Int
+templateCols model =
+    if model.width >= 1024 then
+        3
+
+    else if model.width >= 640 then
+        2
+
+    else
+        1
+
+
+{-| The parts of the drawer behind the active part tab.
+-}
+drawerEntriesForTab : Model -> List PartEntry
+drawerEntriesForTab model =
+    let
+        drawer : PartDrawer
+        drawer =
+            case model.activeTab of
+                PlatesTilesTab ->
+                    Editor.PlatesTilesDrawer
+
+                SnotSlopesTab ->
+                    Editor.SnotSlopesDrawer
+
+                _ ->
+                    Editor.BricksDrawer
+    in
+    Editor.categoriesForDrawer drawer |> List.concatMap .parts
+
+
+{-| Step the active part through the open drawer (wrapping), naming it in the
+notice.
+-}
+cycleActivePart : Int -> Model -> ( Model, Cmd Msg, Outcome )
+cycleActivePart dir m =
+    let
+        entries : List PartEntry
+        entries =
+            drawerEntriesForTab m
+
+        count : Int
+        count =
+            List.length entries
+
+        curIdx : Int
+        curIdx =
+            entries
+                |> List.indexedMap Tuple.pair
+                |> List.filter (\( _, entry ) -> entry.file == m.activePart)
+                |> List.head
+                |> Maybe.map Tuple.first
+                |> Maybe.withDefault 0
+
+        nextEntry : Maybe PartEntry
+        nextEntry =
+            entries
+                |> List.drop (modBy (max 1 count) (curIdx + dir))
+                |> List.head
+
+        nextFile : String
+        nextFile =
+            Maybe.map .file nextEntry |> Maybe.withDefault m.activePart
+
+        partLabel : String
+        partLabel =
+            Maybe.map (\entry -> T.tr m.language entry.nameEn entry.nameFi) nextEntry
+                |> Maybe.withDefault nextFile
+    in
+    ( { m | activePart = nextFile, notice = Just partLabel }, Cmd.none, Stay )
+
+
+{-| Step the brick colour through the palette (wrapping).
+-}
+cycleColour : Int -> Model -> ( Model, Cmd Msg, Outcome )
+cycleColour dir m =
+    let
+        codes : List Int
+        codes =
+            List.map .code Editor.palette
+
+        count : Int
+        count =
+            List.length codes
+
+        curIdx : Int
+        curIdx =
+            codes
+                |> List.indexedMap Tuple.pair
+                |> List.filter (\( _, c ) -> c == m.colour)
+                |> List.head
+                |> Maybe.map Tuple.first
+                |> Maybe.withDefault 0
+
+        nextCode : Int
+        nextCode =
+            codes
+                |> List.drop (modBy (max 1 count) (curIdx + dir))
+                |> List.head
+                |> Maybe.withDefault m.colour
+    in
+    update (PickColour nextCode) m
+
+
+{-| Move the selection one step (`stepSize`) in a camera-relative direction.
+-}
+nudgeSelection : StudioShortcuts.NudgeDirection -> Model -> ( Model, Cmd Msg, Outcome )
+nudgeSelection dir m =
+    let
+        beforeDoc : Document
+        beforeDoc =
+            Core.getDocument m.studio
+
+        ( moved, cmd ) =
+            runCore (MoveMode.moveSelected m.stepSize dir) m
+
+        afterDoc : Document
+        afterDoc =
+            Core.getDocument moved.studio
+    in
+    if afterDoc /= beforeDoc then
+        ( withTidy moved, cmd, Stay )
+
+    else
+        ( moved, cmd, Stay )
+
+
+{-| One `Left Stick` / `D-Pad` step, from a fresh press (`handleGamepad`) or a
+held repeat (`tickGamepad`). The template drawer walks its card grid row by
+row; part drawers cycle the part (`D-Pad` left/right) and colour (`D-Pad`
+up/down), and the stick nudges the selection, or cycles like the `D-Pad`
+when nothing (or only the locked base) is selected. The overlay tabs ignore
+directions.
+-}
+applyDirectionStep : RepeatSource -> RepeatDir -> Model -> ( Model, Cmd Msg, Outcome )
+applyDirectionStep source dir model =
+    case model.activeTab of
+        TemplatesTab ->
+            ( { model | drawerCursor = BuilderPad.gridMove (templateCols model) [ List.length Templates.all ] dir model.drawerCursor }
+            , Cmd.none
+            , Stay
+            )
+
+        ImportBuildTab ->
+            ( model, Cmd.none, Stay )
+
+        LimitsTab ->
+            ( model, Cmd.none, Stay )
+
+        _ ->
+            let
+                canNudge : Bool
+                canNudge =
+                    source == FromStick && Core.hasSelection model.studio && not (baseSelected model)
+            in
+            if canNudge then
+                case dir of
+                    RepeatLeft ->
+                        nudgeSelection StudioShortcuts.Left model
+
+                    RepeatRight ->
+                        nudgeSelection StudioShortcuts.Right model
+
+                    RepeatUp ->
+                        nudgeSelection StudioShortcuts.Away model
+
+                    RepeatDown ->
+                        nudgeSelection StudioShortcuts.Toward model
+
+            else
+                case dir of
+                    RepeatLeft ->
+                        cycleActivePart -1 model
+
+                    RepeatRight ->
+                        cycleActivePart 1 model
+
+                    RepeatUp ->
+                        cycleColour -1 model
+
+                    RepeatDown ->
+                        cycleColour 1 model
 
 
 {-| Handle discrete Xbox controller button and stick-flick events across all
@@ -2126,6 +2391,18 @@ handleGamepad _ edges model =
     let
         stay m =
             ( m, Cmd.none, Stay )
+
+        directionPress m =
+            case BuilderPad.edgeDirection edges of
+                Just ( src, dir ) ->
+                    let
+                        ( next, cmd, outcome ) =
+                            applyDirectionStep src dir m
+                    in
+                    ( { next | gamepadRepeat = BuilderPad.arm ( src, dir ) }, cmd, outcome )
+
+                Nothing ->
+                    stay m
 
         tabOrder =
             [ BricksTab, PlatesTilesTab, SnotSlopesTab, TemplatesTab, ImportBuildTab, LimitsTab ]
@@ -2152,76 +2429,7 @@ handleGamepad _ edges model =
                         |> List.head
                         |> Maybe.withDefault BricksTab
             in
-            update (SelectTab nextTab) { m | drawerCursor = 0 }
-
-        drawerEntriesForTab m =
-            let
-                drawer =
-                    case m.activeTab of
-                        PlatesTilesTab ->
-                            Editor.PlatesTilesDrawer
-
-                        SnotSlopesTab ->
-                            Editor.SnotSlopesDrawer
-
-                        _ ->
-                            Editor.BricksDrawer
-            in
-            Editor.categoriesForDrawer drawer |> List.concatMap .parts
-
-        cycleActivePart dir m =
-            let
-                entries =
-                    drawerEntriesForTab m
-
-                count =
-                    List.length entries
-
-                curIdx =
-                    entries
-                        |> List.indexedMap Tuple.pair
-                        |> List.filter (\( _, e ) -> e.file == m.activePart)
-                        |> List.head
-                        |> Maybe.map Tuple.first
-                        |> Maybe.withDefault 0
-
-                nextEntry =
-                    entries
-                        |> List.drop (modBy (max 1 count) (curIdx + dir))
-                        |> List.head
-
-                nextFile =
-                    Maybe.map .file nextEntry |> Maybe.withDefault m.activePart
-
-                partLabel =
-                    Maybe.map (\e -> T.tr m.language e.nameEn e.nameFi) nextEntry
-                        |> Maybe.withDefault nextFile
-            in
-            stay { m | activePart = nextFile, notice = Just partLabel }
-
-        cycleColour dir m =
-            let
-                codes =
-                    List.map .code Editor.palette
-
-                count =
-                    List.length codes
-
-                curIdx =
-                    codes
-                        |> List.indexedMap Tuple.pair
-                        |> List.filter (\( _, c ) -> c == m.colour)
-                        |> List.head
-                        |> Maybe.map Tuple.first
-                        |> Maybe.withDefault 0
-
-                nextCode =
-                    codes
-                        |> List.drop (modBy (max 1 count) (curIdx + dir))
-                        |> List.head
-                        |> Maybe.withDefault m.colour
-            in
-            update (PickColour nextCode) m
+            update (SelectTab nextTab) { m | drawerCursor = 0, gamepadRepeat = Nothing }
 
         cycleStepSize m =
             let
@@ -2254,23 +2462,6 @@ handleGamepad _ edges model =
                     , notice = Just stepText
                 }
 
-        nudgeSelection dir m =
-            let
-                beforeDoc =
-                    Core.getDocument m.studio
-
-                ( moved, cmd ) =
-                    runCore (MoveMode.moveSelected m.stepSize dir) m
-
-                afterDoc =
-                    Core.getDocument moved.studio
-            in
-            if afterDoc /= beforeDoc then
-                ( withTidy moved, cmd, Stay )
-
-            else
-                ( moved, cmd, Stay )
-
         onBase =
             baseSelected model
     in
@@ -2287,7 +2478,7 @@ handleGamepad _ edges model =
         case model.activeTab of
             ImportBuildTab ->
                 if edges.b then
-                    update CloseOverlayTab model
+                    update CloseOverlayTab { model | gamepadRepeat = Nothing }
 
                 else if edges.x then
                     update CopyBuildLink model
@@ -2300,7 +2491,7 @@ handleGamepad _ edges model =
 
             LimitsTab ->
                 if edges.b then
-                    update CloseOverlayTab model
+                    update CloseOverlayTab { model | gamepadRepeat = Nothing }
 
                 else if edges.a && not (List.isEmpty model.tidyFixes) then
                     update TidyUp model
@@ -2314,24 +2505,18 @@ handleGamepad _ edges model =
                         List.length Templates.all
                 in
                 if edges.b then
-                    update CloseOverlayTab model
-
-                else if Gamepad.navLeft edges || Gamepad.navUp edges then
-                    stay { model | drawerCursor = modBy (max 1 total) (model.drawerCursor - 1) }
-
-                else if Gamepad.navRight edges || Gamepad.navDown edges then
-                    stay { model | drawerCursor = modBy (max 1 total) (model.drawerCursor + 1) }
+                    update CloseOverlayTab { model | gamepadRepeat = Nothing }
 
                 else if edges.a then
                     case Templates.all |> List.drop (modBy (max 1 total) model.drawerCursor) |> List.head of
                         Just tmpl ->
-                            update (ApplyTemplate tmpl) model
+                            update (ApplyTemplate tmpl) { model | gamepadRepeat = Nothing }
 
                         Nothing ->
                             stay model
 
                 else
-                    stay model
+                    directionPress model
 
             _ ->
                 if edges.back then
@@ -2384,45 +2569,5 @@ handleGamepad _ edges model =
                     else
                         stay model
 
-                else if edges.dpadLeft then
-                    cycleActivePart -1 model
-
-                else if edges.dpadRight then
-                    cycleActivePart 1 model
-
-                else if edges.dpadUp then
-                    cycleColour -1 model
-
-                else if edges.dpadDown then
-                    cycleColour 1 model
-
-                else if edges.stickLeft then
-                    if Core.hasSelection model.studio && not onBase then
-                        nudgeSelection StudioShortcuts.Left model
-
-                    else
-                        cycleActivePart -1 model
-
-                else if edges.stickRight then
-                    if Core.hasSelection model.studio && not onBase then
-                        nudgeSelection StudioShortcuts.Right model
-
-                    else
-                        cycleActivePart 1 model
-
-                else if edges.stickUp then
-                    if Core.hasSelection model.studio && not onBase then
-                        nudgeSelection StudioShortcuts.Away model
-
-                    else
-                        cycleColour -1 model
-
-                else if edges.stickDown then
-                    if Core.hasSelection model.studio && not onBase then
-                        nudgeSelection StudioShortcuts.Toward model
-
-                    else
-                        cycleColour 1 model
-
                 else
-                    stay model
+                    directionPress model

@@ -30,6 +30,7 @@ import City.Types exposing (CityGrid, CityRoom, CityStats, ElementCategory(..), 
 import DesignTokens.Colors as Brand
 import Dict
 import FeatherIcons
+import Game.BuilderPad as BuilderPad
 import Game.Quality exposing (QualityTier)
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, img, input, p, span, text)
@@ -803,6 +804,12 @@ templateQuickButton xboxConnected focused lang onStamp tmpl =
          , Attr.class "touch-target px-2 py-1.5 rounded-xl bg-slate-800/80 border border-white/10 hover:border-brand-yellow/60 text-left cursor-pointer transition-all active:scale-95"
          ]
             ++ cursorOutlineAttrs (xboxConnected && focused)
+            ++ (if xboxConnected && focused then
+                    [ BuilderPad.cursorAttribute ]
+
+                else
+                    []
+               )
         )
         [ p [ Attr.class "text-[11px] font-bold text-slate-100 truncate" ]
             [ text title ]
