@@ -10,6 +10,9 @@ import {
 } from './vendor/packages/brick-frame-game/runtime/game-runtime.js'
 import { DEFAULT_SIGNALING_URL } from './vendor/packages/brick-frame-game/runtime/share.js'
 import { initWebglRelease } from './vendor/packages/brick-frame-viewport/runtime/webgl-release.js'
+import { initWebglRecovery, SELF_RECOVERY_ATTRIBUTE } from './vendor/packages/brick-frame-viewport/runtime/webgl-recovery.js'
+import { initCrashGuard } from './vendor/packages/brick-frame-game/runtime/crash-guard.js'
+import { createNotice } from './vendor/packages/brick-frame-game/runtime/notice.js'
 import { installBufferCache } from './vendor/packages/brick-frame-viewport/runtime/webgl-buffer-cache.js'
 import { detectInitialQuality, initQualityMonitor } from './vendor/packages/brick-frame-game/runtime/quality-monitor.js'
 import { createAudioEngine } from './audio.js'
@@ -33,10 +36,24 @@ document.documentElement.lang = readLanguage()
 const coarsePointer =
   typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
 
+// The boot guard (crash-guard.js): when the previous page did not end
+// normally (iOS killed it, most likely for memory, and reloaded it), this
+// load starts in safe mode: the `Low` tier (smaller canvas, fewer edges) and
+// undrawn meshes freed sooner. One load only; the next normal start is back to
+// the saved tier.
+const crashGuard = await initCrashGuard({
+  storageKey: 'palikkakehys.city.session',
+  channelName: 'palikkakehys.city.guard',
+  logPrefix: '[brick-city]',
+})
+const safeMode = crashGuard.safeMode
+const notice = createNotice()
+const english = () => readLanguage().startsWith('en')
+
 // Adaptive graphics quality (`Game.Quality`): the saved tier, or one guessed
 // from the device; Elm gets it as a flag and steps it down under pressure.
 const QUALITY_STORAGE_KEY = 'palikkakehys.city.qualityTier'
-const initialQuality = detectInitialQuality({ storageKey: QUALITY_STORAGE_KEY, safeMode: false })
+const initialQuality = detectInitialQuality({ storageKey: QUALITY_STORAGE_KEY, safeMode })
 
 const initialHash = window.location.hash ?? ''
 const initialRoomId = parseCityRoomFromHash(initialHash)
@@ -50,7 +67,8 @@ const audioEngine = createAudioEngine(savedAudioMuted)
 // webgl-kernel-patch.mjs); it has to be in place before the first canvas.
 // Default sweep timings on every tier: culled lots come back into view often
 // when orbiting, and re-uploading them is the cost a tighter sweep would add.
-installBufferCache(globalThis, {})
+// Only safe mode after a crash frees them sooner.
+installBufferCache(globalThis, safeMode ? { idleSweeps: 3 } : {})
 
 const runtime = initBricksRuntime({
   elm: Elm.Main,
@@ -64,6 +82,7 @@ const runtime = initBricksRuntime({
   extraFlags: {
     coarsePointer,
     qualityTier: initialQuality,
+    safeMode,
     language: readLanguage(),
     savedAudioMuted,
     savedCityJson: readStoredCityJson(),
@@ -97,6 +116,7 @@ setupGamepad(ports, {
 // `onLowMemory` is left at its no-op default.
 initQualityMonitor(ports, {
   storageKey: QUALITY_STORAGE_KEY,
+  safeMode,
   initialTier: initialQuality,
   bufferCache: null,
 })
@@ -104,6 +124,40 @@ initQualityMonitor(ports, {
 // Free the WebGL context of a city or main-menu canvas Elm has dropped
 // (webgl-release.js), so contexts do not pile up when switching views.
 initWebglRelease()
+
+// A lost WebGL context (phones drop it under memory pressure or in the
+// background) on the city or main-menu canvas is recovered by a reload once
+// the page is shown again, at most twice in five minutes (webgl-recovery.js):
+// the city is saved to localStorage on every change and a room rejoins from
+// the URL. The lot editor's draft is not saved anywhere, so a reload would
+// lose it: a canvas lost inside the editor is marked self-recovering (left
+// alone) and the player is told to finish the lot; leaving the editor gives
+// the city a fresh canvas. This listener runs before the recovery's (both
+// capture on window, registered first). The events do not bubble, hence the
+// capture phase.
+window.addEventListener(
+  'webglcontextlost',
+  (event) => {
+    const canvas = event.target
+    try {
+      // A detached canvas was released on purpose (webgl-release.js).
+      if (canvas?.isConnected && canvas.closest?.('[data-testid="lot-builder-page"]')) {
+        canvas.setAttribute(SELF_RECOVERY_ATTRIBUTE, 'self')
+        notice.show(
+          english()
+            ? 'The graphics were lost. Save or cancel the lot to continue.'
+            : 'Grafiikka katosi. Tallenna tai peru kortteli jatkaaksesi.',
+        )
+      }
+    } catch {
+      // Not an element: leave it to the recovery.
+    }
+  },
+  true,
+)
+initWebglRecovery({ guard: crashGuard, notice, language: readLanguage })
+window.addEventListener('webglcontextlost', () => console.warn('[brick-city] WebGL context lost'), true)
+window.addEventListener('webglcontextrestored', () => console.warn('[brick-city] WebGL context restored'), true)
 
 const citySync = createCitySyncManager(ports, signalingUrl)
 
@@ -204,3 +258,11 @@ ports?.leaveCityRoom?.subscribe(() => {
 })
 
 initThumbnails(ports, ldrawBase)
+
+if (safeMode) {
+  notice.show(
+    english()
+      ? 'The game restarted after a crash: lighter graphics for now.'
+      : 'Peli käynnistyi uudelleen kaatumisen jälkeen: kevyempi grafiikka tällä kertaa.',
+  )
+}

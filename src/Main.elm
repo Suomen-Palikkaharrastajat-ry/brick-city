@@ -74,6 +74,7 @@ type alias Flags =
     , baseUrl : String
     , coarsePointer : Bool
     , qualityTier : String
+    , safeMode : Bool
     }
 
 
@@ -130,6 +131,7 @@ type alias Model =
     , templateCursor : Int
     , modalCursor : Int
     , coarsePointer : Bool
+    , safeMode : Bool
     , quality : Maybe QualityTier
     , frameGuard : FrameGuard
     , frameMonitor : Quality.FrameMonitor
@@ -390,6 +392,7 @@ init flags =
             , templateCursor = 0
             , modalCursor = 0
             , coarsePointer = flags.coarsePointer
+            , safeMode = flags.safeMode
             , quality = Quality.fromString flags.qualityTier
             , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling initialQuality) FrameGuard.init
             , frameMonitor = Quality.initMonitor
@@ -397,7 +400,7 @@ init flags =
 
         initialQuality =
             Quality.initialTier
-                { safeMode = False
+                { safeMode = flags.safeMode
                 , isMobile = flags.coarsePointer
                 , detected = Quality.fromString flags.qualityTier
                 }
@@ -411,12 +414,13 @@ init flags =
 
 
 {-| The quality tier in effect: the detected or stepped-down tier, never
-`High` on a touch device (`Quality.initialTier`).
+`High` on a touch device and always `Low` in safe mode after a crash
+(`Quality.initialTier`).
 -}
 effectiveQuality : Model -> QualityTier
 effectiveQuality model =
     Quality.initialTier
-        { safeMode = False
+        { safeMode = model.safeMode
         , isMobile = model.coarsePointer
         , detected = model.quality
         }
@@ -749,7 +753,7 @@ update msg model =
                 tier : QualityTier
                 tier =
                     Quality.initialTier
-                        { safeMode = False
+                        { safeMode = model.safeMode
                         , isMobile = model.coarsePointer
                         , detected = Quality.fromString raw
                         }

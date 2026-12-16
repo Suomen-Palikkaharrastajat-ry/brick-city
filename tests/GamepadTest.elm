@@ -77,6 +77,7 @@ baseFlags =
     , baseUrl = "https://kaupunki.palikkaharrastajat.fi/"
     , coarsePointer = False
     , qualityTier = "high"
+    , safeMode = False
     }
 
 
