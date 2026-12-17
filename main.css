@@ -39,18 +39,3 @@
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
 }
-
-/* The shared page notice (safe-mode start, lost graphics: brick-frame-viewport
-   runtime/notice.js) sets a fixed 14px inline; scale it with the view like the
-   in-game notices (it lives on <body>, so it measures the small viewport). */
-[data-testid="page-notice"] {
-  font-size: clamp(0.875rem, 0.45rem + 1.1svmin, 1.25rem) !important;
-  padding: 0.7em 1em !important;
-  gap: 0.85em !important;
-  border-radius: 0.85em !important;
-}
-
-[data-testid="page-notice"] button {
-  padding: 0.45em 0.85em !important;
-  border-radius: 0.6em !important;
-}
