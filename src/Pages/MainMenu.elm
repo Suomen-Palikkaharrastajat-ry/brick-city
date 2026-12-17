@@ -353,7 +353,7 @@ viewToast maybeToast =
             div
                 [ Attr.attribute "role" "status"
                 , Attr.attribute "data-testid" "menu-toast"
-                , Attr.class "fixed top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-xl bg-slate-900/95 border border-brand-yellow/60 text-brand-yellow text-xs font-bold shadow-xl"
+                , Attr.class "fixed top-16 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-2rem)] px-[1.3em] py-[0.6em] rounded-xl bg-slate-900/95 border border-brand-yellow/60 text-brand-yellow text-center hud-notice-text font-bold shadow-xl"
                 ]
                 [ text msg ]
 

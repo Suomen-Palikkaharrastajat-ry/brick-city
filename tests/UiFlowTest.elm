@@ -624,4 +624,43 @@ suite =
                     in
                     Expect.equal Nothing updated.toast
             ]
+        , describe "HUD notifications scale with the view"
+            [ test "city view root is the HUD size container" <|
+                \_ ->
+                    CityView.viewCity mockCityViewData
+                        |> Query.fromHtml
+                        |> Query.has [ Selector.class "hud-scope", Selector.attribute (Attr.attribute "data-testid" "city-view-page") ]
+            , test "city toast uses the scaled notice text" <|
+                \_ ->
+                    CityView.viewCity { mockCityViewData | toast = Just "Copied lot!" }
+                        |> Query.fromHtml
+                        |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "city-toast") ]
+                        |> Expect.all
+                            [ Query.has [ Selector.class "hud-notice-text", Selector.text "Copied lot!" ]
+                            , Query.hasNot [ Selector.class "text-xs" ]
+                            ]
+            , test "offline warning text and icon scale with the view" <|
+                \_ ->
+                    CityView.viewCity offlineCityViewData
+                        |> Query.fromHtml
+                        |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "lot-inspector-offline-warning") ]
+                        |> Expect.all
+                            [ Query.has [ Selector.class "hud-notice-text" ]
+                            , -- elm-test's class selectors do not see an SVG's class; HudScale.icon is the svg hidden from screen readers.
+                              Query.has [ Selector.containing [ Selector.tag "svg", Selector.attribute (Attr.attribute "aria-hidden" "true") ] ]
+                            ]
+            , test "builder notice scales inside a HUD-scoped builder" <|
+                \_ ->
+                    let
+                        m =
+                            initBuildWith (Templates.emptyBaseplateDocument 71)
+                    in
+                    Build.view { m | notice = Just "Build link copied!" }
+                        |> Query.fromHtml
+                        |> Expect.all
+                            [ Query.has [ Selector.class "hud-scope", Selector.attribute (Attr.attribute "data-testid" "lot-builder-page") ]
+                            , Query.find [ Selector.attribute (Attr.attribute "data-testid" "builder-notice") ]
+                                >> Query.has [ Selector.class "hud-notice-text" ]
+                            ]
+            ]
         ]

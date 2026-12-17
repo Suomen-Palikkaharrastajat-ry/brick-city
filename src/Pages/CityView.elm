@@ -31,6 +31,7 @@ import DesignTokens.Colors as Brand
 import Dict
 import FeatherIcons
 import Game.BuilderPad as BuilderPad
+import Game.HudScale as HudScale
 import Game.Quality exposing (QualityTier)
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, img, input, p, span, text)
@@ -147,7 +148,7 @@ viewCity cfg =
                 OrbitMode
     in
     div
-        [ Attr.class "fixed inset-0 overflow-hidden bg-brand text-white font-sans select-none"
+        [ Attr.class "hud-scope fixed inset-0 overflow-hidden bg-brand text-white font-sans select-none"
         , Attr.attribute "data-testid" "city-view-page"
         ]
         [ Render.renderCityCanvas
@@ -432,12 +433,12 @@ walkBanner : Language -> Bool -> Bool -> Html msg
 walkBanner lang isWalk xboxConnected =
     if isWalk then
         div
-            [ Attr.class "absolute top-24 lg:top-16 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-slate-900/85 backdrop-blur-md border border-brand-yellow/45 text-brand-yellow text-xs font-bold shadow-lg pointer-events-none whitespace-nowrap max-w-[calc(100vw-2rem)] truncate"
+            [ Attr.class "absolute top-24 lg:top-16 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-[0.4em] px-[1.3em] py-[0.4em] rounded-full bg-slate-900/85 backdrop-blur-md border border-brand-yellow/45 text-brand-yellow hud-notice-text font-bold shadow-lg pointer-events-none whitespace-nowrap max-w-[calc(100%-2rem)] truncate"
             ]
             (if xboxConnected then
-                [ XboxHints.badgeSmall BtnLS
-                , XboxHints.badgeSmall BtnRS
-                , XboxHints.badgeSmall BtnB
+                [ XboxHints.badgeScaled BtnLS
+                , XboxHints.badgeScaled BtnRS
+                , XboxHints.badgeScaled BtnB
                 , span [] [ text (T.tr lang "Move · Look · Exit Walk" "Liiku · Katso · Poistu kävelystä") ]
                 ]
 
@@ -456,7 +457,7 @@ toastView maybeToast =
             div
                 [ Attr.attribute "role" "status"
                 , Attr.attribute "data-testid" "city-toast"
-                , Attr.class "absolute top-24 lg:top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 rounded-full bg-slate-900/90 backdrop-blur-md border border-brand-yellow/60 text-brand-yellow text-xs font-bold shadow-xl pointer-events-none"
+                , Attr.class "absolute top-24 lg:top-16 left-1/2 -translate-x-1/2 z-30 w-max max-w-[calc(100%-2rem)] px-[1.3em] py-[0.4em] rounded-full bg-slate-900/90 backdrop-blur-md border border-brand-yellow/60 text-brand-yellow text-center hud-notice-text font-bold shadow-xl pointer-events-none"
                 ]
                 [ text msg ]
 
@@ -662,10 +663,10 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang xboxConnecte
             ]
         , if room.role /= LocalSolo && room.status /= Connected then
             div
-                [ Attr.class "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[11px] font-bold"
+                [ Attr.class "flex items-center gap-[0.5em] px-[0.8em] py-[0.5em] rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 hud-notice-text font-bold"
                 , Attr.attribute "data-testid" "lot-inspector-offline-warning"
                 ]
-                [ FeatherIcons.alertTriangle |> FeatherIcons.withSize 13 |> FeatherIcons.toHtml []
+                [ HudScale.icon "" FeatherIcons.alertTriangle
                 , span [] [ text (T.offlineSaveNotice lang) ]
                 ]
 

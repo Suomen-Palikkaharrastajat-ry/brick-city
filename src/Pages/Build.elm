@@ -1058,7 +1058,7 @@ view model =
             model.hasBoundsViolation
     in
     div
-        [ Attr.class "fixed inset-0 overflow-hidden bg-slate-950 text-slate-50 font-sans select-none"
+        [ Attr.class "hud-scope fixed inset-0 overflow-hidden bg-slate-950 text-slate-50 font-sans select-none"
         , Attr.attribute "data-testid" "lot-builder-page"
         ]
         [ div
@@ -1309,7 +1309,7 @@ noticeView model =
             div
                 [ Attr.attribute "role" "status"
                 , Attr.attribute "data-testid" "builder-notice"
-                , Attr.class "pointer-events-none absolute left-1/2 -translate-x-1/2 top-16 z-30 max-w-md px-4 py-1.5 rounded-full bg-slate-900/90 backdrop-blur-md border border-brand-yellow/50 text-brand-yellow text-xs font-bold text-center shadow-xl"
+                , Attr.class "pointer-events-none absolute left-1/2 -translate-x-1/2 top-16 z-30 w-max max-w-[min(32em,calc(100%-2rem))] px-[1.3em] py-[0.4em] rounded-full bg-slate-900/90 backdrop-blur-md border border-brand-yellow/50 text-brand-yellow hud-notice-text font-bold text-center shadow-xl"
                 ]
                 [ text message ]
 
