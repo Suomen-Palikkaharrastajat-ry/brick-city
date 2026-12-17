@@ -639,15 +639,14 @@ suite =
                             [ Query.has [ Selector.class "hud-notice-text", Selector.text "Copied lot!" ]
                             , Query.hasNot [ Selector.class "text-xs" ]
                             ]
-            , test "offline warning text and icon scale with the view" <|
+            , test "lot inspector offline warning stays compact (does not scale with the view)" <|
                 \_ ->
                     CityView.viewCity offlineCityViewData
                         |> Query.fromHtml
                         |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "lot-inspector-offline-warning") ]
                         |> Expect.all
-                            [ Query.has [ Selector.class "hud-notice-text" ]
-                            , -- elm-test's class selectors do not see an SVG's class; HudScale.icon is the svg hidden from screen readers.
-                              Query.has [ Selector.containing [ Selector.tag "svg", Selector.attribute (Attr.attribute "aria-hidden" "true") ] ]
+                            [ Query.has [ Selector.class "text-[11px]" ]
+                            , Query.hasNot [ Selector.class "hud-notice-text" ]
                             ]
             , test "builder notice scales inside a HUD-scoped builder" <|
                 \_ ->

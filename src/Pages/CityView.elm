@@ -31,7 +31,6 @@ import DesignTokens.Colors as Brand
 import Dict
 import FeatherIcons
 import Game.BuilderPad as BuilderPad
-import Game.HudScale as HudScale
 import Game.Quality exposing (QualityTier)
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, img, input, p, span, text)
@@ -663,10 +662,10 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang xboxConnecte
             ]
         , if room.role /= LocalSolo && room.status /= Connected then
             div
-                [ Attr.class "flex items-center gap-[0.5em] px-[0.8em] py-[0.5em] rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 hud-notice-text font-bold"
+                [ Attr.class "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[11px] font-bold"
                 , Attr.attribute "data-testid" "lot-inspector-offline-warning"
                 ]
-                [ HudScale.icon "" FeatherIcons.alertTriangle
+                [ FeatherIcons.alertTriangle |> FeatherIcons.withSize 13 |> FeatherIcons.toHtml []
                 , span [] [ text (T.offlineSaveNotice lang) ]
                 ]
 
