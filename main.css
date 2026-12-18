@@ -6,6 +6,12 @@
 /* Shared game modules that carry class strings (Game.HudScale: hud-icon). */
 @source "./vendor/brick-studio/packages/brick-frame-game/src";
 
+/* Screen height variants for the city HUD: `short:` is a phone on its side
+   (little height, the map needs it), `tall:` everything else. Stack them on a
+   width variant (`sm:tall:inline`) so they never fight it for precedence. */
+@custom-variant short (@media (max-height: 520px));
+@custom-variant tall (@media (min-height: 521px));
+
 @layer base {
   html, body {
     background: var(--color-bg-dark, #05131D);

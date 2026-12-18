@@ -1019,11 +1019,30 @@ subscriptions model =
 
 dockHeightFor : Model -> Int
 dockHeightFor model =
-    if model.width < 768 then
+    if model.height <= shortScreenHeight then
+        -- A phone on its side: the dock's tabs and tools stay on one row that
+        -- scrolls sideways (`short:` in `dockHeaderRow`), so one row's height
+        -- leaves the palette its full size.
+        156
+
+    else if model.width < 640 then
+        -- A phone upright: colours get a row of their own above the parts
+        -- (`partsDrawerBody`), so the parts row is not pushed off the screen.
+        264
+
+    else if model.width < 768 then
         196
 
     else
         156
+
+
+{-| The tallest screen counted as short (a phone on its side); `main.css`'s
+`short:` variant uses the same height.
+-}
+shortScreenHeight : Int
+shortScreenHeight =
+    520
 
 
 templatesDrawerHeight : Model -> Int
@@ -1156,8 +1175,8 @@ topBar model heightPlates hasViolations =
                 , Attr.class "touch-target inline-flex items-center gap-1.5 h-10 px-3.5 sm:px-4 rounded-full bg-brand-yellow text-brand font-extrabold text-xs sm:text-sm cursor-pointer shadow-xl active:brightness-110 shrink-0"
                 ]
                 [ XboxHints.smallHintOrIcon model.xboxConnected BtnStart (FeatherIcons.check |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [])
-                , span [ Attr.class "hidden md:inline" ] [ text (T.saveAndReturnButton lang) ]
-                , span [ Attr.class "md:hidden" ] [ text (T.saveAndReturnShort lang) ]
+                , span [ Attr.class "hidden md:tall:inline" ] [ text (T.saveAndReturnButton lang) ]
+                , span [ Attr.class "md:tall:hidden" ] [ text (T.saveAndReturnShort lang) ]
                 ]
             , button
                 [ Attr.type_ "button"
@@ -1238,7 +1257,9 @@ topBar model heightPlates hasViolations =
                     text ""
                 ]
             , div
-                [ Attr.class "inline-flex items-center gap-1.5 h-10 px-2.5 sm:px-3 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-lg shrink-0"
+                -- Not on a phone, where the top bar would run off the screen; the
+                -- limits panel behind the height meter has the count too.
+                [ Attr.class "hidden sm:tall:inline-flex items-center gap-1.5 h-10 px-2.5 sm:px-3 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-lg shrink-0"
                 , Attr.attribute "data-testid" "part-counter"
                 , Attr.title (T.editorPartsLabel lang measured.partCount)
                 , Attr.attribute "aria-label" (T.editorPartsLabel lang measured.partCount)
@@ -1261,7 +1282,7 @@ topBar model heightPlates hasViolations =
                     [ text (T.heightMeterLabel lang heightPlates) ]
                 , div
                     [ Attr.attribute "data-testid" "height-progress-bar"
-                    , Attr.class "w-14 sm:w-24 h-2 rounded-full bg-slate-950/90 border border-white/10 overflow-hidden shrink-0"
+                    , Attr.class "hidden sm:block w-24 h-2 rounded-full bg-slate-950/90 border border-white/10 overflow-hidden shrink-0"
                     ]
                     [ div
                         [ Attr.class "h-full rounded-full transition-all duration-200"
@@ -1388,8 +1409,8 @@ dockHeaderRow model =
                 ]
                 [ text label ]
     in
-    div [ Attr.class "flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-white/10 shrink-0" ]
-        [ div [ Attr.class "inline-flex items-center gap-1 p-1 rounded-full bg-slate-950/65 border border-white/10 overflow-x-auto palette-scroll-x max-w-full" ]
+    div [ Attr.class "flex flex-wrap short:flex-nowrap short:overflow-x-auto palette-scroll-x items-center justify-between gap-2 pb-1.5 border-b border-white/10 shrink-0" ]
+        [ div [ Attr.class "inline-flex short:shrink-0 items-center gap-1 p-1 rounded-full bg-slate-950/65 border border-white/10 overflow-x-auto palette-scroll-x max-w-full short:max-w-none" ]
             ((if model.xboxConnected then
                 [ XboxHints.badgeSmall BtnLB ]
 
@@ -1432,7 +1453,7 @@ dockActionToolbar model showPartTools =
     in
     div
         [ Attr.attribute "role" "toolbar"
-        , Attr.class "flex items-center gap-1 overflow-x-auto palette-scroll-x max-w-full"
+        , Attr.class "flex short:shrink-0 items-center gap-1 overflow-x-auto palette-scroll-x max-w-full short:max-w-none"
         ]
         [ toolButton model.xboxConnected (Just BtnView) "undo-button" (T.tr lang "Undo" "Kumoa") FeatherIcons.cornerUpLeft (enabledIf (Core.canUndo model.studio) Undo)
         , toolButton model.xboxConnected Nothing "redo-button" (T.tr lang "Redo" "Tee uudelleen") FeatherIcons.cornerUpRight (enabledIf (Core.canRedo model.studio) Redo)
@@ -1734,7 +1755,7 @@ partsDrawerBody model tab =
             else
                 List.filterMap renderGroup Editor.partCategories
     in
-    div [ Attr.class "flex items-center gap-3 flex-1 min-h-0 overflow-hidden" ]
+    div [ Attr.class "flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 flex-1 min-h-0 overflow-hidden" ]
         [ colourGrid model
         , if model.catalogSearchOpen then
             div [ Attr.class "flex items-center gap-1.5 px-2.5 h-9 rounded-full bg-slate-950/80 border border-white/15 shrink-0" ]
@@ -1767,7 +1788,7 @@ partsDrawerBody model tab =
 colourGrid : Model -> Html Msg
 colourGrid model =
     div
-        [ Attr.class "grid grid-cols-8 gap-1.5 shrink-0 p-1.5 rounded-2xl bg-slate-950/60 border border-white/10"
+        [ Attr.class "flex sm:grid sm:grid-cols-8 gap-2 sm:gap-1.5 shrink-0 p-1.5 rounded-2xl bg-slate-950/60 border border-white/10 overflow-x-auto palette-scroll-x sm:overflow-visible"
         , Attr.attribute "role" "listbox"
         , Attr.attribute "aria-label" (T.tr model.language "Colour" "Väri")
         ]
@@ -1805,7 +1826,7 @@ colourSwatch model swatch =
         , Attr.attribute "aria-selected" (boolAttr selected)
         , Attr.style "background" bg
         , Attr.class
-            ("w-5 h-5 rounded-full cursor-pointer transition-transform "
+            ("w-7 h-7 sm:w-5 sm:h-5 shrink-0 rounded-full cursor-pointer transition-transform "
                 ++ (if selected then
                         "ring-2 ring-brand-yellow scale-110 shadow-sm"
 

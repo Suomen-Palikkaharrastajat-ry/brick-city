@@ -32,7 +32,7 @@ import City.Render as Render
 import City.Stats as Stats
 import City.Templates as Templates exposing (CityPreset(..), Template)
 import City.Types exposing (CityGrid, CityRoom, LotCoord, LotElement, RoomConnection(..), RoomRole(..), ViewMode(..), hashLdrawText)
-import Dict
+import Dict exposing (Dict)
 import EmbeddedParts
 import Game.FrameGuard as FrameGuard exposing (FrameGuard)
 import Game.Gamepad as Gamepad
@@ -56,6 +56,7 @@ import Render.Camera as Camera exposing (Camera, Navigation(..))
 import Task
 import Time
 import UI.CameraGlobe as CameraGlobe
+import Viewport.Navigation as Navigation
 
 
 {-| Startup flags passed from `main.js`.
@@ -81,6 +82,18 @@ type alias Flags =
 type CanvasDrag
     = NoCanvasDrag
     | Orbiting { startX : Float, startY : Float, travel : Float, pan : Bool }
+    | Pinching Pinch
+
+
+{-| Two fingers on the city canvas: how far apart they are and their midpoint,
+as of the last move. Spreading them zooms in (`Viewport.Navigation.applyPinchZoom`,
+so walk mode walks instead), moving both pans.
+-}
+type alias Pinch =
+    { distance : Float
+    , midX : Float
+    , midY : Float
+    }
 
 
 {-| Top-level application state.
@@ -97,6 +110,7 @@ type alias Model =
     , clipboard : Maybe LotElement
     , showLotTemplates : Bool
     , canvasDrag : CanvasDrag
+    , canvasPointers : Dict Int ( Float, Float )
     , globeDrag : Maybe CameraGlobe.Drag
     , heldKeys : { w : Bool, a : Bool, s : Bool, d : Bool }
     , viewMode : ViewMode
@@ -168,9 +182,10 @@ type Msg
     | SetLanguage Language
     | CityNameChanged String
     | ResizeGrid Int
-    | CanvasPointerDown Float Float Int Bool
-    | CanvasPointerMove Float Float
-    | CanvasPointerUp Float Float
+    | CanvasPointerDown Int Float Float Int Bool
+    | CanvasPointerMove Int Float Float
+    | CanvasPointerUp Int Float Float
+    | CanvasPointerCancel Int
     | CanvasDoubleClick Float Float
     | CanvasWheel Float
     | GlobePress ( Float, Float )
@@ -350,11 +365,18 @@ init flags =
             , city = activeCity
             , savedCity = decodedSaved
             , camera = Render.resetCameraForCity activeCity 768
-            , selectedLot = Just (LotCoord 1 1)
+            , selectedLot =
+                -- On a touch screen the city opens with no lot card over it.
+                if flags.coarsePointer then
+                    Nothing
+
+                else
+                    Just (LotCoord 1 1)
             , hoveredLot = Nothing
             , clipboard = Nothing
             , showLotTemplates = False
             , canvasDrag = NoCanvasDrag
+            , canvasPointers = Dict.empty
             , globeDrag = Nothing
             , heldKeys = { w = False, a = False, s = False, d = False }
             , viewMode = initialViewMode
@@ -889,7 +911,7 @@ updatePage msg model =
                                     | viewMode = CityPage
                                     , city = saved.city
                                     , camera = Render.resetCameraForCity saved.city model.viewportHeight
-                                    , selectedLot = defaultLotSelection saved.city
+                                    , selectedLot = openingLot model (defaultLotSelection saved.city)
                                     , openModal = NoModal
                                 }
                         in
@@ -1004,7 +1026,7 @@ updatePage msg model =
                             { model
                                 | city = saved.city
                                 , camera = Render.resetCameraForCity saved.city model.viewportHeight
-                                , selectedLot = defaultLotSelection saved.city
+                                , selectedLot = openingLot model (defaultLotSelection saved.city)
                                 , viewMode = CityPage
                                 , openModal = NoModal
                             }
@@ -1049,7 +1071,7 @@ updatePage msg model =
                     { model
                         | city = newCity
                         , camera = Render.resetCameraForCity newCity model.viewportHeight
-                        , selectedLot = defaultLotSelection newCity
+                        , selectedLot = openingLot model (defaultLotSelection newCity)
                         , viewMode = CityPage
                         , openModal = NoModal
                         , room = resetRoom
@@ -1112,7 +1134,7 @@ updatePage msg model =
                     { model
                         | city = hostCity
                         , camera = Render.resetCameraForCity hostCity model.viewportHeight
-                        , selectedLot = defaultLotSelection hostCity
+                        , selectedLot = openingLot model (defaultLotSelection hostCity)
                         , openModal = NoModal
                         , room = { oldRoom | myName = cleanName }
                     }
@@ -1144,7 +1166,7 @@ updatePage msg model =
                     { model
                         | viewMode = CityPage
                         , camera = Render.resetCameraForCity model.city model.viewportHeight
-                        , selectedLot = defaultLotSelection model.city
+                        , selectedLot = openingLot model (defaultLotSelection model.city)
                         , openModal = NoModal
                     }
             in
@@ -1203,98 +1225,144 @@ updatePage msg model =
             , Cmd.batch [ saveCmd, syncFullIfInRoom persisted, sfxCmd "rotate" ]
             )
 
-        CanvasPointerDown x y btn shift ->
+        CanvasPointerDown pointerId x y btn shift ->
             let
-                pan =
-                    btn /= 0 || shift
-
-                cam =
-                    Camera.onMouseDown x y model.camera
+                pointers =
+                    Dict.insert pointerId ( x, y ) model.canvasPointers
             in
-            ( { model
-                | camera = cam
-                , canvasDrag = Orbiting { startX = x, startY = y, travel = 0, pan = pan }
-              }
-            , Cmd.none
-            )
-
-        CanvasPointerMove x y ->
-            case model.canvasDrag of
-                Orbiting drag ->
-                    let
-                        ( lx, ly ) =
-                            Maybe.withDefault ( x, y ) model.camera.lastMousePos
-
-                        dx =
-                            x - lx
-
-                        dy =
-                            y - ly
-
-                        cam =
-                            model.camera
-
-                        nextCam =
-                            if drag.pan then
-                                Camera.onPan dx dy { cam | lastMousePos = Just ( x, y ) }
-
-                            else
-                                Camera.onMouseMove x y cam
-
-                        nextTravel =
-                            drag.travel + sqrt (dx * dx + dy * dy)
-                    in
+            case Dict.values pointers of
+                [ _ ] ->
                     ( { model
-                        | camera = nextCam
-                        , canvasDrag = Orbiting { drag | travel = nextTravel }
+                        | camera = Camera.onMouseDown x y model.camera
+                        , canvasDrag = Orbiting { startX = x, startY = y, travel = 0, pan = btn /= 0 || shift }
+                        , canvasPointers = pointers
                       }
                     , Cmd.none
                     )
 
-                NoCanvasDrag ->
-                    let
-                        hovered =
-                            Render.pickLotAt model.camera model.viewportWidth model.viewportHeight x y model.city
-                    in
-                    ( { model | hoveredLot = hovered }, Cmd.none )
+                [ a, b ] ->
+                    -- The second finger turns the drag into a pinch.
+                    ( { model
+                        | camera = Camera.onMouseUp model.camera
+                        , canvasDrag = Pinching (pinchOf a b)
+                        , canvasPointers = pointers
+                      }
+                    , Cmd.none
+                    )
 
-        CanvasPointerUp x y ->
-            let
-                clicked =
-                    case model.canvasDrag of
-                        Orbiting drag ->
+                _ ->
+                    ( { model | canvasPointers = pointers }, Cmd.none )
+
+        CanvasPointerMove pointerId x y ->
+            if Dict.member pointerId model.canvasPointers then
+                let
+                    pointers =
+                        Dict.insert pointerId ( x, y ) model.canvasPointers
+                in
+                case model.canvasDrag of
+                    Orbiting drag ->
+                        let
+                            ( lx, ly ) =
+                                Maybe.withDefault ( x, y ) model.camera.lastMousePos
+
+                            dx =
+                                x - lx
+
+                            dy =
+                                y - ly
+
+                            cam =
+                                model.camera
+
+                            nextCam =
+                                if drag.pan then
+                                    Camera.onPan dx dy { cam | lastMousePos = Just ( x, y ) }
+
+                                else
+                                    Camera.onMouseMove x y cam
+
+                            nextTravel =
+                                drag.travel + sqrt (dx * dx + dy * dy)
+                        in
+                        ( { model
+                            | camera = nextCam
+                            , canvasDrag = Orbiting { drag | travel = nextTravel }
+                            , canvasPointers = pointers
+                          }
+                        , Cmd.none
+                        )
+
+                    Pinching pinch ->
+                        case Dict.values pointers of
+                            [ a, b ] ->
+                                let
+                                    next =
+                                        pinchOf a b
+                                in
+                                ( { model
+                                    | camera = pinchCamera pinch next model.camera
+                                    , canvasDrag = Pinching next
+                                    , canvasPointers = pointers
+                                  }
+                                , Cmd.none
+                                )
+
+                            _ ->
+                                ( { model | canvasPointers = pointers }, Cmd.none )
+
+                    NoCanvasDrag ->
+                        ( { model | canvasPointers = pointers }, Cmd.none )
+
+            else if Dict.isEmpty model.canvasPointers then
+                -- A mouse moving with no button held: hover.
+                ( { model | hoveredLot = Render.pickLotAt model.camera model.viewportWidth model.viewportHeight x y model.city }
+                , Cmd.none
+                )
+
+            else
+                ( model, Cmd.none )
+
+        CanvasPointerUp pointerId x y ->
+            case ( model.canvasDrag, Dict.member pointerId model.canvasPointers ) of
+                ( Orbiting drag, True ) ->
+                    let
+                        clicked =
                             drag.travel < 6.0
 
-                        NoCanvasDrag ->
-                            False
+                        picked =
+                            if clicked then
+                                Render.pickLotAt model.camera model.viewportWidth model.viewportHeight x y model.city
 
-                picked =
-                    if clicked then
-                        Render.pickLotAt model.camera model.viewportWidth model.viewportHeight x y model.city
+                            else
+                                model.selectedLot
 
-                    else
-                        model.selectedLot
+                        focusCmd =
+                            if clicked then
+                                Ports.sendLotFocus (Persistence.encodeLotFocus picked)
 
-                focusCmd =
-                    if clicked then
-                        Ports.sendLotFocus (Persistence.encodeLotFocus picked)
+                            else
+                                Cmd.none
+                    in
+                    ( { model
+                        | camera = Camera.onMouseUp model.camera
+                        , canvasDrag = NoCanvasDrag
+                        , canvasPointers = Dict.remove pointerId model.canvasPointers
+                        , selectedLot = picked
+                        , showLotTemplates =
+                            if clicked && picked /= model.selectedLot then
+                                False
 
-                    else
-                        Cmd.none
-            in
-            ( { model
-                | camera = Camera.onMouseUp model.camera
-                , canvasDrag = NoCanvasDrag
-                , selectedLot = picked
-                , showLotTemplates =
-                    if clicked && picked /= model.selectedLot then
-                        False
+                            else
+                                model.showLotTemplates
+                      }
+                    , focusCmd
+                    )
 
-                    else
-                        model.showLotTemplates
-              }
-            , focusCmd
-            )
+                _ ->
+                    ( releaseCanvasPointer pointerId model, Cmd.none )
+
+        CanvasPointerCancel pointerId ->
+            ( releaseCanvasPointer pointerId model, Cmd.none )
 
         CanvasDoubleClick x y ->
             case Render.pickLotAt model.camera model.viewportWidth model.viewportHeight x y model.city of
@@ -1597,7 +1665,7 @@ updatePage msg model =
                             { model
                                 | city = nextCity
                                 , camera = Render.resetCameraForCity nextCity model.viewportHeight
-                                , selectedLot = defaultLotSelection nextCity
+                                , selectedLot = openingLot model (defaultLotSelection nextCity)
                                 , viewMode = nextViewMode
                             }
 
@@ -1667,7 +1735,7 @@ updatePage msg model =
                         | city = nextCity
                         , camera = Render.resetCameraForCity nextCity model.viewportHeight
                         , openModal = NoModal
-                        , selectedLot = Just (LotCoord 1 1)
+                        , selectedLot = openingLot model (Just (LotCoord 1 1))
                     }
 
                 ( persisted, saveCmd ) =
@@ -1688,7 +1756,7 @@ updatePage msg model =
                         | city = nextCity
                         , camera = Render.resetCameraForCity nextCity model.viewportHeight
                         , openModal = NoModal
-                        , selectedLot = Just (LotCoord 0 0)
+                        , selectedLot = openingLot model (Just (LotCoord 0 0))
                     }
 
                 ( persisted, saveCmd ) =
@@ -1731,7 +1799,7 @@ updatePage msg model =
                             { model
                                 | city = imported
                                 , camera = Render.resetCameraForCity imported model.viewportHeight
-                                , selectedLot = defaultLotSelection imported
+                                , selectedLot = openingLot model (defaultLotSelection imported)
                                 , viewMode =
                                     if wasMenu then
                                         CityPage
@@ -2283,6 +2351,83 @@ cleanBuilderName raw =
         String.left 24 trimmed
 
 
+{-| The pinch two finger positions make.
+-}
+pinchOf : ( Float, Float ) -> ( Float, Float ) -> Pinch
+pinchOf ( ax, ay ) ( bx, by ) =
+    { distance = sqrt ((ax - bx) ^ 2 + (ay - by) ^ 2)
+    , midX = (ax + bx) / 2
+    , midY = (ay + by) / 2
+    }
+
+
+{-| The camera after the fingers moved from `before` to `after`: zoomed by how
+much they spread (in walk mode, a step forwards or back) and, when orbiting,
+panned by how far their midpoint travelled.
+-}
+pinchCamera : Pinch -> Pinch -> Camera -> Camera
+pinchCamera before after camera =
+    let
+        zoomed =
+            if before.distance > 1 && after.distance > 1 then
+                Navigation.applyPinchZoom (before.distance / after.distance) camera
+
+            else
+                camera
+    in
+    if camera.navigation == Walk then
+        zoomed
+
+    else
+        Camera.onPan (after.midX - before.midX) (after.midY - before.midY) zoomed
+
+
+{-| A finger (or the mouse) leaves the canvas without a click: lifted from a
+pinch or cancelled by the browser. One finger left over keeps orbiting from
+where it is (never a tap: the gesture was a pinch), two keep pinching.
+-}
+releaseCanvasPointer : Int -> Model -> Model
+releaseCanvasPointer pointerId model =
+    if not (Dict.member pointerId model.canvasPointers) then
+        model
+
+    else
+        let
+            pointers =
+                Dict.remove pointerId model.canvasPointers
+        in
+        case Dict.values pointers of
+            [ ( x, y ) ] ->
+                { model
+                    | camera = Camera.onMouseDown x y (Camera.onMouseUp model.camera)
+                    , canvasDrag = Orbiting { startX = x, startY = y, travel = 1000, pan = False }
+                    , canvasPointers = pointers
+                }
+
+            [ a, b ] ->
+                { model | canvasDrag = Pinching (pinchOf a b), canvasPointers = pointers }
+
+            [] ->
+                { model | camera = Camera.onMouseUp model.camera, canvasDrag = NoCanvasDrag, canvasPointers = pointers }
+
+            _ ->
+                { model | canvasPointers = pointers }
+
+
+{-| The lot a city opens with selected: `lot`, except on a touch screen with no
+controller connected, where the lot card would cover a phone's map before the
+player has touched anything; a tap selects one, and a controller's D-pad or
+`A` / `X` picks the default when there is none.
+-}
+openingLot : Model -> Maybe LotCoord -> Maybe LotCoord
+openingLot model lot =
+    if model.coarsePointer && not (Gamepad.isConnected model.gamepad) then
+        Nothing
+
+    else
+        lot
+
+
 defaultLotSelection : CityGrid -> Maybe LotCoord
 defaultLotSelection city =
     if city.cols > 1 && city.rows > 1 && not (Dict.isEmpty city.lots) then
@@ -2526,6 +2671,7 @@ view model =
                     , onPointerDown = CanvasPointerDown
                     , onPointerMove = CanvasPointerMove
                     , onPointerUp = CanvasPointerUp
+                    , onPointerCancel = CanvasPointerCancel
                     , onDoubleClick = CanvasDoubleClick
                     , onWheel = CanvasWheel
                     , onGlobePress = GlobePress

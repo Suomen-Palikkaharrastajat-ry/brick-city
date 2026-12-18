@@ -68,9 +68,10 @@ type alias Actions msg =
     { onOpenMainMenu : msg
     , onCityNameChanged : String -> msg
     , onResizeGrid : Int -> msg
-    , onPointerDown : Float -> Float -> Int -> Bool -> msg
-    , onPointerMove : Float -> Float -> msg
-    , onPointerUp : Float -> Float -> msg
+    , onPointerDown : Int -> Float -> Float -> Int -> Bool -> msg
+    , onPointerMove : Int -> Float -> Float -> msg
+    , onPointerUp : Int -> Float -> Float -> msg
+    , onPointerCancel : Int -> msg
     , onDoubleClick : Float -> Float -> msg
     , onWheel : Float -> msg
     , onGlobePress : ( Float, Float ) -> msg
@@ -166,6 +167,7 @@ viewCity cfg =
             , onPointerDown = cfg.actions.onPointerDown
             , onPointerMove = cfg.actions.onPointerMove
             , onPointerUp = cfg.actions.onPointerUp
+            , onPointerCancel = cfg.actions.onPointerCancel
             , onDoubleClick = cfg.actions.onDoubleClick
             , onWheel = cfg.actions.onWheel
             }
@@ -326,7 +328,7 @@ topHud cityName room stats audioMuted lang xboxConnected actions =
                             "inline"
 
                          else
-                            "hidden sm:inline"
+                            "hidden sm:tall:inline"
                         )
                     ]
                     [ text roomBadgeLabel ]
@@ -346,7 +348,7 @@ topHud cityName room stats audioMuted lang xboxConnected actions =
                 , Attr.class "touch-target inline-flex items-center gap-1.5 h-10 px-3 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 text-xs font-bold text-white cursor-pointer shadow-lg hover:border-white/40"
                 ]
                 [ XboxHints.smallHintOrIcon xboxConnected BtnStart (FeatherIcons.sliders |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [])
-                , span [ Attr.class "hidden sm:inline" ] [ text (T.tr lang "City" "Kaupunki") ]
+                , span [ Attr.class "hidden sm:tall:inline" ] [ text (T.tr lang "City" "Kaupunki") ]
                 ]
             , div [ Attr.class "inline-flex items-center gap-0.5 p-1 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-lg" ]
                 [ button
@@ -355,7 +357,7 @@ topHud cityName room stats audioMuted lang xboxConnected actions =
                     , Attr.attribute "data-testid" "language-toggle-button"
                     , Attr.title (T.tr lang "Switch language to Finnish" "Vaihda kieleksi englanti")
                     , Attr.attribute "aria-label" (T.tr lang "Switch language" "Vaihda kieli")
-                    , Attr.class "touch-target h-8 px-2.5 rounded-full text-xs font-black text-slate-200 cursor-pointer hover:text-brand-yellow hover:bg-white/10 transition-colors"
+                    , Attr.class "touch-target hidden sm:inline-flex items-center h-8 px-2.5 rounded-full text-xs font-black text-slate-200 cursor-pointer hover:text-brand-yellow hover:bg-white/10 transition-colors"
                     ]
                     [ text
                         (case lang of
@@ -411,7 +413,7 @@ statsPill lang stats =
             span [ Attr.class "w-px h-3.5 bg-white/15 shrink-0" ] []
     in
     div
-        [ Attr.class "pointer-events-auto order-3 lg:order-2 w-full lg:w-auto flex justify-center lg:justify-start"
+        [ Attr.class "pointer-events-auto order-3 lg:order-2 w-full lg:w-auto sm:short:order-2 sm:short:w-auto flex justify-center lg:justify-start"
         ]
         [ div
             [ Attr.class "inline-flex items-center gap-2.5 sm:gap-3 h-9 sm:h-10 px-3.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-lg text-xs"
@@ -571,7 +573,9 @@ bottomActionBar activeMode city selectedLot hasClipboard lang xboxConnected acti
             , barIconBtn (T.fitViewLabel lang) (Just BtnR3) FeatherIcons.maximize actions.onGlobeReset "camera-fit-button" True
             , case selectedLot of
                 Just _ ->
-                    div [ Attr.class "inline-flex items-center gap-0.5 pl-1 ml-0.5 border-l border-white/15 shrink-0" ]
+                    -- The lot card carries these too; on a phone or tablet both at once
+                    -- crowd the map, so the bar repeats them only on a large screen.
+                    div [ Attr.class "hidden lg:inline-flex items-center gap-0.5 pl-1 ml-0.5 border-l border-white/15 shrink-0" ]
                         [ barIconBtn (T.actionBuildElement lang isBuilt) (Just BtnA) FeatherIcons.tool actions.onEditSelectedLot "bar-edit-lot-button" True
                         , barIconBtn (T.actionRotateLot lang) (Just BtnY) FeatherIcons.rotateCw actions.onRotateSelectedLot "bar-rotate-lot-button" isBuilt
                         , barIconBtn (T.actionCopyLot lang) Nothing FeatherIcons.copy actions.onCopySelectedLot "bar-copy-lot-button" isBuilt
@@ -633,7 +637,7 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang xboxConnecte
     in
     div
         [ Attr.attribute "data-testid" "lot-inspector"
-        , Attr.class "fixed bottom-20 left-3 right-3 sm:right-auto sm:w-80 lg:bottom-4 lg:left-4 lg:w-72 z-20 p-3.5 rounded-2xl bg-slate-900/85 backdrop-blur-md border border-white/15 shadow-2xl flex flex-col gap-2.5"
+        , Attr.class "fixed bottom-20 left-3 right-3 sm:right-auto sm:w-96 lg:bottom-4 lg:left-4 z-20 p-3.5 short:p-2.5 rounded-2xl bg-slate-900/85 backdrop-blur-md border border-white/15 shadow-2xl flex flex-col gap-2.5 short:gap-2"
         ]
         [ div [ Attr.class "flex items-start justify-between gap-2" ]
             [ div [ Attr.class "min-w-0 flex flex-col gap-1" ]
@@ -649,7 +653,7 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang xboxConnecte
                             [ text (T.heightUnit lang el.heightPlates ++ " • " ++ T.partCountShort lang el.partCount) ]
 
                     Nothing ->
-                        p [ Attr.class "text-[11px] text-slate-300 leading-snug" ] [ text (T.emptyLotHint lang) ]
+                        p [ Attr.class "text-[11px] text-slate-300 leading-snug short:hidden" ] [ text (T.emptyLotHint lang) ]
                 ]
             , button
                 [ Attr.type_ "button"
@@ -671,21 +675,15 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang xboxConnecte
 
           else
             text ""
-        , button
-            [ Attr.type_ "button"
-            , onClick actions.onEditSelectedLot
-            , Attr.attribute "data-testid" "edit-lot-3d-button"
-            , Attr.class "touch-target w-full inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-brand-yellow text-brand font-extrabold text-xs sm:text-sm cursor-pointer shadow-md active:brightness-110"
-            ]
-            [ XboxHints.smallHintOrIcon xboxConnected BtnA (FeatherIcons.tool |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [])
-            , span [] [ text (T.actionBuildElement lang isBuilt) ]
-            ]
-        , div [ Attr.class "flex items-center justify-between gap-1.5" ]
-            [ div [ Attr.class "flex items-center gap-1" ]
-                [ quickLotBtn xboxConnected (Just BtnY) (T.actionRotateLot lang) FeatherIcons.rotateCw actions.onRotateSelectedLot "rotate-lot-button" isBuilt False
-                , quickLotBtn xboxConnected Nothing (T.actionCopyLot lang) FeatherIcons.copy actions.onCopySelectedLot "copy-lot-button" isBuilt False
-                , quickLotBtn xboxConnected Nothing (T.actionPasteLot lang) FeatherIcons.clipboard actions.onPasteSelectedLot "paste-lot-button" hasClipboard False
-                , quickLotBtn xboxConnected Nothing (T.actionClearLot lang) FeatherIcons.trash2 actions.onClearSelectedLot "clear-lot-button" isBuilt True
+        , div [ Attr.class "flex items-center gap-1.5" ]
+            [ button
+                [ Attr.type_ "button"
+                , onClick actions.onEditSelectedLot
+                , Attr.attribute "data-testid" "edit-lot-3d-button"
+                , Attr.class "touch-target flex-1 min-w-0 inline-flex items-center justify-center gap-2 h-10 px-3 rounded-xl bg-brand-yellow text-brand font-extrabold text-xs sm:text-sm cursor-pointer shadow-md active:brightness-110"
+                ]
+                [ XboxHints.smallHintOrIcon xboxConnected BtnA (FeatherIcons.tool |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [])
+                , span [ Attr.class "truncate" ] [ text (T.actionBuildElement lang isBuilt) ]
                 ]
             , button
                 [ Attr.type_ "button"
@@ -693,7 +691,7 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang xboxConnecte
                 , Attr.attribute "data-testid" "toggle-lot-templates"
                 , Attr.attribute "aria-expanded" (boolAttr showLotTemplates)
                 , Attr.class
-                    ("touch-target inline-flex items-center gap-1 h-9 px-2.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-all "
+                    ("touch-target shrink-0 inline-flex items-center gap-1 h-10 px-2.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-all "
                         ++ (if showLotTemplates then
                                 "bg-brand-yellow/20 border-brand-yellow/50 text-brand-yellow"
 
@@ -706,6 +704,24 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang xboxConnecte
                 , span [] [ text (T.lotTemplatesToggle lang) ]
                 ]
             ]
+
+        -- A built lot's quick actions. An empty lot has nothing to turn, copy or
+        -- clear, so it shows no row of greyed-out buttons: only paste, when
+        -- there is something to paste.
+        , if isBuilt then
+            div [ Attr.class "flex items-center gap-1" ]
+                [ quickLotBtn xboxConnected (Just BtnY) (T.actionRotateLot lang) FeatherIcons.rotateCw actions.onRotateSelectedLot "rotate-lot-button" True False
+                , quickLotBtn xboxConnected Nothing (T.actionCopyLot lang) FeatherIcons.copy actions.onCopySelectedLot "copy-lot-button" True False
+                , quickLotBtn xboxConnected Nothing (T.actionPasteLot lang) FeatherIcons.clipboard actions.onPasteSelectedLot "paste-lot-button" hasClipboard False
+                , quickLotBtn xboxConnected Nothing (T.actionClearLot lang) FeatherIcons.trash2 actions.onClearSelectedLot "clear-lot-button" True True
+                ]
+
+          else if hasClipboard then
+            div [ Attr.class "flex items-center gap-1" ]
+                [ quickLotBtn xboxConnected Nothing (T.actionPasteLot lang) FeatherIcons.clipboard actions.onPasteSelectedLot "paste-lot-button" True False ]
+
+          else
+            text ""
         , if showLotTemplates then
             div [ Attr.class "pt-1.5 border-t border-white/10 grid grid-cols-3 gap-1.5 max-h-40 overflow-y-auto palette-scroll-y" ]
                 (List.indexedMap
@@ -820,7 +836,7 @@ templateQuickButton xboxConnected focused lang onStamp tmpl =
 
 cameraGlobeCorner : Camera -> Actions msg -> Html msg
 cameraGlobeCorner camera actions =
-    div [ Attr.class "hidden md:block absolute right-3 bottom-3 z-20" ]
+    div [ Attr.class "hidden md:tall:block absolute right-3 bottom-3 z-20" ]
         [ CameraGlobe.view
             { camera = camera
             , onPress = actions.onGlobePress

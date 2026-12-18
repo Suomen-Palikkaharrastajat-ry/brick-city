@@ -872,9 +872,10 @@ renderCityCanvas :
     , height : Int
     , quality : QualityTier
     , renderScale : Float
-    , onPointerDown : Float -> Float -> Int -> Bool -> msg
-    , onPointerMove : Float -> Float -> msg
-    , onPointerUp : Float -> Float -> msg
+    , onPointerDown : Int -> Float -> Float -> Int -> Bool -> msg
+    , onPointerMove : Int -> Float -> Float -> msg
+    , onPointerUp : Int -> Float -> Float -> msg
+    , onPointerCancel : Int -> msg
     , onDoubleClick : Float -> Float -> msg
     , onWheel : Float -> msg
     }
@@ -903,8 +904,14 @@ renderCityCanvas cfg =
                 , renderScale = cfg.renderScale
                 }
 
+        -- Every pointer event carries its `pointerId`, so two fingers on a
+        -- touch screen are told apart (a pinch) instead of both steering one drag.
+        pointerId =
+            Decode.oneOf [ Decode.field "pointerId" Decode.int, Decode.succeed 1 ]
+
         pointerDownDecoder =
-            Decode.map4 cfg.onPointerDown
+            Decode.map5 cfg.onPointerDown
+                pointerId
                 (Decode.field "offsetX" Decode.float)
                 (Decode.field "offsetY" Decode.float)
                 (Decode.field "button" Decode.int)
@@ -912,6 +919,12 @@ renderCityCanvas cfg =
 
         pointerPosDecoder fn =
             Decode.map2 fn
+                (Decode.field "offsetX" Decode.float)
+                (Decode.field "offsetY" Decode.float)
+
+        pointerIdPosDecoder fn =
+            Decode.map3 fn
+                pointerId
                 (Decode.field "offsetX" Decode.float)
                 (Decode.field "offsetY" Decode.float)
 
@@ -927,10 +940,14 @@ renderCityCanvas cfg =
         , Attr.attribute "data-testid" "city-webgl-canvas"
         , Attr.attribute "data-webgl-release" ""
         , Html.Events.on "pointerdown" pointerDownDecoder
-        , Html.Events.on "pointermove" (pointerPosDecoder cfg.onPointerMove)
-        , Html.Events.on "pointerup" (pointerPosDecoder cfg.onPointerUp)
+        , Html.Events.on "pointermove" (pointerIdPosDecoder cfg.onPointerMove)
+        , Html.Events.on "pointerup" (pointerIdPosDecoder cfg.onPointerUp)
+        , Html.Events.on "pointercancel" (Decode.map cfg.onPointerCancel pointerId)
         , Html.Events.on "dblclick" (pointerPosDecoder cfg.onDoubleClick)
-        , Html.Events.preventDefaultOn "contextmenu" (Decode.succeed ( cfg.onPointerUp 0 0, True ))
+
+        -- No browser menu (right-drag pans, a long press is a drag). The event is
+        -- no pointer: cancelling an id no pointer has leaves every drag as it is.
+        , Html.Events.preventDefaultOn "contextmenu" (Decode.succeed ( cfg.onPointerCancel -1, True ))
         , Html.Events.preventDefaultOn "wheel" wheelDecoder
         ]
         entities
