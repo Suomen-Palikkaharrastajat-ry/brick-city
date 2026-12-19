@@ -33,7 +33,9 @@ baseFlags =
     , supportsPointerEvents = True
     , baseUrl = "https://kaupunki.palikkaharrastajat.fi/"
     , coarsePointer = True
+    , qualityMode = "auto"
     , qualityTier = "high"
+    , devicePixelRatio = 2.0
     , safeMode = False
     }
 

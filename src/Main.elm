@@ -38,7 +38,7 @@ import Game.FrameGuard as FrameGuard exposing (FrameGuard)
 import Game.Gamepad as Gamepad
 import Game.PartLoading as PartLoading
 import Game.Ports as GamePorts
-import Game.Quality as Quality exposing (QualityTier)
+import Game.Quality as Quality exposing (QualityMode(..), QualityTier)
 import Html exposing (Html)
 import Http
 import I18n exposing (Language(..))
@@ -74,7 +74,9 @@ type alias Flags =
     , supportsPointerEvents : Bool
     , baseUrl : String
     , coarsePointer : Bool
+    , qualityMode : String
     , qualityTier : String
+    , devicePixelRatio : Float
     , safeMode : Bool
     }
 
@@ -146,7 +148,9 @@ type alias Model =
     , modalCursor : Int
     , coarsePointer : Bool
     , safeMode : Bool
+    , qualityMode : QualityMode
     , quality : Maybe QualityTier
+    , devicePixelRatio : Float
     , frameGuard : FrameGuard
     , frameMonitor : Quality.FrameMonitor
     , settleSeconds : Float
@@ -227,6 +231,8 @@ type Msg
     | BuildMsg Build.Msg
     | GamepadUpdated Gamepad.State
     | QualityLoaded String
+    | QualityModeLoaded String
+    | CycleQualityMode
     | QualityStepDown String
 
 
@@ -417,18 +423,25 @@ init flags =
             , modalCursor = 0
             , coarsePointer = flags.coarsePointer
             , safeMode = flags.safeMode
+            , qualityMode = initialQualityMode
             , quality = Quality.fromString flags.qualityTier
+            , devicePixelRatio = clamp 1.0 2.0 flags.devicePixelRatio
             , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling initialQuality) FrameGuard.init
             , frameMonitor = Quality.initMonitor
             , settleSeconds = 0
             , partsPending = False
             }
 
+        initialQualityMode =
+            Quality.modeFromString flags.qualityMode
+                |> Maybe.withDefault Auto
+
         initialQuality =
-            Quality.initialTier
+            Quality.resolveTier
                 { safeMode = flags.safeMode
                 , isMobile = flags.coarsePointer
-                , detected = Quality.fromString flags.qualityTier
+                , mode = initialQualityMode
+                , autoTier = Quality.fromString flags.qualityTier
                 }
 
         ( refreshed, fetchCmd ) =
@@ -439,16 +452,17 @@ init flags =
     )
 
 
-{-| The quality tier in effect: the detected or stepped-down tier, never
-`High` on a touch device and always `Low` in safe mode after a crash
-(`Quality.initialTier`).
+{-| The quality tier in effect: respects an explicit `Fixed` mode (bypassing
+the mobile cap), uses the detected/stepped tier in `Auto` mode, and always
+uses `Low` in safe mode after a crash (`Quality.resolveTier`).
 -}
 effectiveQuality : Model -> QualityTier
 effectiveQuality model =
-    Quality.initialTier
+    Quality.resolveTier
         { safeMode = model.safeMode
         , isMobile = model.coarsePointer
-        , detected = model.quality
+        , mode = model.qualityMode
+        , autoTier = model.quality
         }
 
 
@@ -510,7 +524,7 @@ recordCanvasFrame dtMs model =
         canvasVisible =
             (model.viewMode == CityPage || model.viewMode == MainMenuPage) && model.openModal == NoModal
     in
-    if not canvasVisible then
+    if not canvasVisible || not (Quality.isAdaptive model.qualityMode) || model.safeMode then
         ( model, Cmd.none )
 
     else if model.partsPending then
@@ -833,41 +847,95 @@ updatePage msg model =
 
         QualityLoaded raw ->
             let
+                nextModel =
+                    { model | quality = Quality.fromString raw }
+
                 tier : QualityTier
                 tier =
-                    Quality.initialTier
-                        { safeMode = model.safeMode
-                        , isMobile = model.coarsePointer
-                        , detected = Quality.fromString raw
-                        }
+                    effectiveQuality nextModel
             in
-            ( { model
-                | quality = Just tier
-                , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling tier) model.frameGuard
+            ( { nextModel
+                | frameGuard = FrameGuard.limit (Quality.renderScaleCeiling tier) model.frameGuard
               }
             , Cmd.none
             )
 
-        QualityStepDown _ ->
-            let
-                current : QualityTier
-                current =
-                    effectiveQuality model
+        QualityModeLoaded raw ->
+            case Quality.modeFromString raw of
+                Just mode ->
+                    let
+                        nextModel =
+                            { model | qualityMode = mode }
 
-                nextTier : QualityTier
-                nextTier =
-                    Quality.stepDown current
+                        tier : QualityTier
+                        tier =
+                            effectiveQuality nextModel
+
+                        nextGuard : FrameGuard
+                        nextGuard =
+                            if Quality.isAdaptive mode then
+                                FrameGuard.limit (Quality.renderScaleCeiling tier) model.frameGuard
+
+                            else
+                                FrameGuard.limit (Quality.renderScaleCeiling tier) FrameGuard.init
+                    in
+                    ( { nextModel
+                        | frameGuard = nextGuard
+                        , frameMonitor = Quality.initMonitor
+                      }
+                    , Cmd.none
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        CycleQualityMode ->
+            let
+                nextMode : QualityMode
+                nextMode =
+                    Quality.nextMode model.qualityMode
+
+                nextModel =
+                    { model | qualityMode = nextMode }
+
+                tier : QualityTier
+                tier =
+                    effectiveQuality nextModel
             in
-            if nextTier == current then
+            ( { nextModel
+                | frameGuard = FrameGuard.limit (Quality.renderScaleCeiling tier) FrameGuard.init
+                , frameMonitor = Quality.initMonitor
+              }
+            , Cmd.batch
+                [ GamePorts.setQualityMode (Quality.modeToString nextMode)
+                , GamePorts.qualityTierChanged (Quality.toString tier)
+                ]
+            )
+
+        QualityStepDown _ ->
+            if not (Quality.isAdaptive model.qualityMode) then
                 ( model, Cmd.none )
 
             else
-                ( { model
-                    | quality = Just nextTier
-                    , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling nextTier) model.frameGuard
-                  }
-                , GamePorts.qualityTierChanged (Quality.toString nextTier)
-                )
+                let
+                    current : QualityTier
+                    current =
+                        effectiveQuality model
+
+                    nextTier : QualityTier
+                    nextTier =
+                        Quality.stepDown current
+                in
+                if nextTier == current then
+                    ( model, Cmd.none )
+
+                else
+                    ( { model
+                        | quality = Just nextTier
+                        , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling nextTier) model.frameGuard
+                      }
+                    , GamePorts.qualityTierChanged (Quality.toString nextTier)
+                    )
 
         GotTimeZone tz ->
             ( { model | timeZone = tz }, Cmd.none )
@@ -1966,7 +2034,7 @@ handleGamepadUpdate raw model =
                          else
                             []
                         )
-                            ++ [ FocusGridSize, FocusPreset, FocusStartNew, FocusImportJson, FocusCollabAction, FocusLanguage ]
+                            ++ [ FocusGridSize, FocusPreset, FocusStartNew, FocusImportJson, FocusCollabAction, FocusQualityMode, FocusLanguage ]
                             ++ (if Gamepad.isConnected nextPad then
                                     [ FocusFullscreen ]
 
@@ -2023,6 +2091,9 @@ handleGamepadUpdate raw model =
 
                                 else
                                     update EnterRoomCity m
+
+                            FocusQualityMode ->
+                                update CycleQualityMode m
 
                             FocusLanguage ->
                                 update ToggleLanguage m
@@ -2597,7 +2668,9 @@ view model =
                 , time = model.time
                 , timeZone = model.timeZone
                 , quality = effectiveQuality model
+                , qualityMode = model.qualityMode
                 , renderScale = renderScaleOf model
+                , devicePixelRatio = model.devicePixelRatio
                 , viewportWidth = model.viewportWidth
                 , viewportHeight = model.viewportHeight
                 , newCityName = model.menuCityName
@@ -2616,6 +2689,7 @@ view model =
                 { onSetLanguage = SetLanguage
                 , onToggleFullscreen = ToggleFullscreen
                 , onToggleMute = ToggleMute
+                , onCycleQualityMode = CycleQualityMode
                 , onContinueSaved = ContinueSavedCity
                 , onCityNameChanged = MenuCityNameChanged
                 , onSelectGridSize = MenuPickGridSize
@@ -2661,6 +2735,7 @@ view model =
                 , height = model.viewportHeight
                 , quality = effectiveQuality model
                 , renderScale = renderScaleOf model
+                , devicePixelRatio = model.devicePixelRatio
                 , xboxConnected = Gamepad.isConnected model.gamepad
                 , templateCursor = model.templateCursor
                 , modalCursor = model.modalCursor
@@ -2715,6 +2790,7 @@ subscriptions model =
         , GamePorts.gamepadState GamepadUpdated
         , GamePorts.fullscreenChanged FullscreenChanged
         , GamePorts.qualityLoaded QualityLoaded
+        , GamePorts.qualityModeLoaded QualityModeLoaded
         , GamePorts.qualityStepDown QualityStepDown
         , Browser.Events.onAnimationFrameDelta AnimationTick
         , Ports.cityRoomStateChanged RoomStateChanged

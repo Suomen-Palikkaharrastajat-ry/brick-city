@@ -150,6 +150,7 @@ mockCityViewData :
     , height : Int
     , quality : QualityTier
     , renderScale : Float
+    , devicePixelRatio : Float
     , xboxConnected : Bool
     , templateCursor : Int
     , modalCursor : Int
@@ -187,6 +188,7 @@ mockCityViewData =
     , height = 800
     , quality = High
     , renderScale = 1.0
+    , devicePixelRatio = 1.0
     , xboxConnected = False
     , templateCursor = 0
     , modalCursor = 0
@@ -226,6 +228,7 @@ offlineCityViewData :
     , height : Int
     , quality : QualityTier
     , renderScale : Float
+    , devicePixelRatio : Float
     , xboxConnected : Bool
     , templateCursor : Int
     , modalCursor : Int
@@ -252,7 +255,9 @@ baseFlags =
     , supportsPointerEvents = True
     , baseUrl = "https://kaupunki.palikkaharrastajat.fi"
     , coarsePointer = False
+    , qualityMode = "auto"
     , qualityTier = "high"
+    , devicePixelRatio = 1.0
     , safeMode = False
     }
 

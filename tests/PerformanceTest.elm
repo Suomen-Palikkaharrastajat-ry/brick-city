@@ -409,7 +409,7 @@ lotDetailLodSwitchingTests =
                     , \_ -> Expect.greaterThan 0.3 detail.edgeWidth
                     ]
                     ()
-        , test "Balanced tier keeps edges on highlighted lots but starts background edges later" <|
+        , test "Balanced tier keeps edges on highlighted lots and starts background edges modestly later" <|
             \_ ->
                 let
                     detailFor highlighted px =
@@ -422,10 +422,11 @@ lotDetailLodSwitchingTests =
                             }
                 in
                 Expect.all
-                    [ \_ -> Expect.greaterThan 0.3 (detailFor True 120.0).edgeWidth
-                    , \_ -> Expect.within (Expect.Absolute 0.01) 0.0 (detailFor False 120.0).edgeWidth
-                    , \_ -> Expect.greaterThan 0.3 (detailFor False 200.0).edgeWidth
-                    , \_ -> Expect.equal True (detailFor False 100.0).useLod
+                    [ \_ -> Expect.greaterThan 0.3 (detailFor True 100.0).edgeWidth
+                    , \_ -> Expect.within (Expect.Absolute 0.01) 0.0 (detailFor False 100.0).edgeWidth
+                    , \_ -> Expect.greaterThan 0.3 (detailFor False 160.0).edgeWidth
+                    , \_ -> Expect.equal True (detailFor False 90.0).useLod
+                    , \_ -> Expect.equal False (detailFor False 100.0).useLod
                     ]
                     ()
         , test "High tier at a reduced render scale thins background edges like Balanced" <|
@@ -435,7 +436,7 @@ lotDetailLodSwitchingTests =
                         Render.lotDetailFor
                             { isEmpty = False
                             , isHighlighted = False
-                            , lotScreenPx = 120.0
+                            , lotScreenPx = 110.0
                             , quality = High
                             , renderScale = 0.85
                             }
@@ -445,24 +446,25 @@ lotDetailLodSwitchingTests =
                     , \_ -> Expect.within (Expect.Absolute 0.01) 0.0 detail.edgeWidth
                     ]
                     ()
-        , test "Low tier drops background edges and keeps highlighted edges" <|
+        , test "Low tier drops distant background edges while keeping close-up and highlighted edges" <|
             \_ ->
                 let
-                    detailFor highlighted isEmpty =
+                    detailFor highlighted isEmpty px =
                         Render.lotDetailFor
                             { isEmpty = isEmpty
                             , isHighlighted = highlighted
-                            , lotScreenPx = 400.0
+                            , lotScreenPx = px
                             , quality = Low
-                            , renderScale = 0.7
+                            , renderScale = 0.75
                             }
                 in
                 Expect.all
-                    [ \_ -> Expect.within (Expect.Absolute 0.01) 0.0 (detailFor False False).edgeWidth
-                    , \_ -> Expect.within (Expect.Absolute 0.01) 0.0 (detailFor False True).edgeWidth
-                    , \_ -> Expect.greaterThan 0.3 (detailFor True False).edgeWidth
-                    , \_ -> Expect.greaterThan 0.3 (detailFor True True).edgeWidth
-                    , \_ -> Expect.equal False (detailFor False False).useLod
+                    [ \_ -> Expect.within (Expect.Absolute 0.01) 0.0 (detailFor False False 150.0).edgeWidth
+                    , \_ -> Expect.within (Expect.Absolute 0.01) 0.0 (detailFor False True 250.0).edgeWidth
+                    , \_ -> Expect.greaterThan 0.3 (detailFor False False 300.0).edgeWidth
+                    , \_ -> Expect.greaterThan 0.3 (detailFor True False 150.0).edgeWidth
+                    , \_ -> Expect.greaterThan 0.3 (detailFor True True 250.0).edgeWidth
+                    , \_ -> Expect.equal False (detailFor False False 400.0).useLod
                     ]
                     ()
         , test "Low tier switches buildings to LOD sooner than High" <|
@@ -472,7 +474,7 @@ lotDetailLodSwitchingTests =
                         (Render.lotDetailFor
                             { isEmpty = False
                             , isHighlighted = False
-                            , lotScreenPx = 120.0
+                            , lotScreenPx = 110.0
                             , quality = quality
                             , renderScale = 1.0
                             }

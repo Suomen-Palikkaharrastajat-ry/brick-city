@@ -129,6 +129,7 @@ viewCity :
     , height : Int
     , quality : QualityTier
     , renderScale : Float
+    , devicePixelRatio : Float
     , xboxConnected : Bool
     , templateCursor : Int
     , modalCursor : Int
@@ -164,6 +165,7 @@ viewCity cfg =
             , height = cfg.height
             , quality = cfg.quality
             , renderScale = cfg.renderScale
+            , devicePixelRatio = cfg.devicePixelRatio
             , onPointerDown = cfg.actions.onPointerDown
             , onPointerMove = cfg.actions.onPointerMove
             , onPointerUp = cfg.actions.onPointerUp
