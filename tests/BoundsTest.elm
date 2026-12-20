@@ -8,9 +8,12 @@ import City.Bounds as Bounds
 import City.Editor as Editor
 import City.Templates as Templates
 import City.Types exposing (BoundsIssue(..), LotCoord)
+import Dict
 import Expect
 import LDraw.Connectivity as Connectivity
 import LDraw.Document as Document
+import Math.Matrix4 as Mat4
+import Math.Vector3 as Vec3 exposing (vec3)
 import Set
 import Test exposing (Test, describe, test)
 
@@ -179,5 +182,53 @@ suite =
                         |> List.filter (\entry -> Connectivity.knownCatalogPart entry.file == Nothing)
                         |> List.map .file
                         |> Expect.equal []
+            , test "Editor.dropMatrix and dropMatrixInCache place parts strictly inside 8x8x32 lot bounds" <|
+                \_ ->
+                    let
+                        baseDoc =
+                            Templates.emptyBaseplateDocument 71
+
+                        nearEdgeDoc =
+                            Document.parse
+                                (String.join "\n"
+                                    [ "1 71 0 0 0 1 0 0 0 1 0 0 0 1 41539.dat"
+                                    , "1 4 70 -24 70 1 0 0 0 1 0 0 0 1 3005.dat"
+                                    ]
+                                )
+
+                        edgeId =
+                            Document.mainPlacements nearEdgeDoc
+                                |> List.filter (\p -> not (Editor.isBaseplatePlacement p))
+                                |> List.head
+                                |> Maybe.map .id
+                                |> Maybe.withDefault -1
+
+                        checkDrop doc sel partFile =
+                            let
+                                m1 =
+                                    Editor.dropMatrix doc sel partFile
+
+                                m2 =
+                                    Editor.dropMatrixInCache Dict.empty doc sel partFile
+
+                                pos =
+                                    Mat4.transform m1 (vec3 0 0 0) |> Vec3.toRecord
+                            in
+                            Expect.all
+                                [ \_ -> Expect.equal m1 m2
+                                , \_ -> Expect.atLeast -80.5 pos.x
+                                , \_ -> Expect.atMost 80.5 pos.x
+                                , \_ -> Expect.atLeast -80.5 pos.z
+                                , \_ -> Expect.atMost 80.5 pos.z
+                                , \_ -> Expect.atLeast -256.5 pos.y
+                                , \_ -> Expect.atMost 8.5 pos.y
+                                ]
+                                ()
+                    in
+                    Expect.all
+                        [ \_ -> checkDrop baseDoc Set.empty "3005.dat"
+                        , \_ -> checkDrop nearEdgeDoc (Set.singleton edgeId) "3001.dat"
+                        ]
+                        ()
             ]
         ]

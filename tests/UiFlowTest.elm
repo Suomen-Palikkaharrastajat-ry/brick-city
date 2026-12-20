@@ -28,10 +28,13 @@ import Main exposing (Msg(..))
 import Pages.Build as Build exposing (BuilderTab(..), Msg(..), Outcome(..))
 import Pages.CityView as CityView exposing (CameraMode(..), CityMenuModal(..))
 import Render.Camera as Camera exposing (Camera, Navigation(..))
+import Set
 import Studio.Core as Core
+import Studio.Shortcuts exposing (TurnDirection(..))
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector as Selector
+import Time
 
 
 type TestMsg
@@ -453,6 +456,109 @@ suite =
                         |> Query.fromHtml
                         |> Query.findAll [ Selector.class "touch-target" ]
                         |> Query.count (Expect.atLeast 8)
+            , test "touch double-tap opens movement-toolbar on a brick and not on the locked baseplate" <|
+                \_ ->
+                    let
+                        m0 =
+                            initBuildWith sampleDocWithMisalignedBrick
+
+                        baseId =
+                            Document.mainPlacements (Build.document m0)
+                                |> List.filter Editor.isBaseplatePlacement
+                                |> List.head
+                                |> Maybe.map .id
+                                |> Maybe.withDefault -1
+
+                        brickId =
+                            Document.mainPlacements (Build.document m0)
+                                |> List.filter (\p -> not (Editor.isBaseplatePlacement p))
+                                |> List.head
+                                |> Maybe.map .id
+                                |> Maybe.withDefault -1
+
+                        ( baseSelected, _ ) =
+                            updateModel (StudioMsg (Core.Select (Set.singleton baseId))) m0
+
+                        ( baseTap1, _ ) =
+                            updateModel (TapTimed (Time.millisToPosix 1000)) baseSelected
+
+                        ( baseTap2, _ ) =
+                            updateModel (TapTimed (Time.millisToPosix 1150)) baseTap1
+
+                        ( brickSelected, _ ) =
+                            updateModel (StudioMsg (Core.Select (Set.singleton brickId))) m0
+
+                        ( brickTap1, _ ) =
+                            updateModel (TapTimed (Time.millisToPosix 2000)) brickSelected
+
+                        ( brickTap2, _ ) =
+                            updateModel (TapTimed (Time.millisToPosix 2150)) brickTap1
+
+                        ( closed, _ ) =
+                            updateModel CloseMoveMode brickTap2
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal Nothing baseTap2.moveMode
+                        , \_ ->
+                            Build.view baseTap2
+                                |> Query.fromHtml
+                                |> Query.hasNot [ Selector.attribute (Attr.attribute "data-testid" "movement-toolbar") ]
+                        , \_ -> Expect.equal (Just (Set.singleton brickId)) brickTap2.moveMode
+                        , \_ ->
+                            Build.view brickTap2
+                                |> Query.fromHtml
+                                |> Query.has [ Selector.attribute (Attr.attribute "data-testid" "movement-toolbar") ]
+                        , \_ -> Expect.equal Nothing closed.moveMode
+                        ]
+                        ()
+            , test "TipForward rotates the selected brick and camera globe toggles open and closed" <|
+                \_ ->
+                    let
+                        m0 =
+                            initBuildWith sampleDocWithMisalignedBrick
+
+                        brickId =
+                            Document.mainPlacements (Build.document m0)
+                                |> List.filter (\p -> not (Editor.isBaseplatePlacement p))
+                                |> List.head
+                                |> Maybe.map .id
+                                |> Maybe.withDefault -1
+
+                        ( selected, _ ) =
+                            updateModel (StudioMsg (Core.Select (Set.singleton brickId))) m0
+
+                        ( tipped, _ ) =
+                            updateModel (Turn TipForward) selected
+
+                        ( globeOpen, _ ) =
+                            updateModel ToggleCameraGlobe selected
+
+                        ( globeClosed, _ ) =
+                            updateModel CloseCameraGlobe globeOpen
+
+                        matricesOf m =
+                            Document.mainPlacements (Build.document m) |> List.map .matrix
+                    in
+                    Expect.all
+                        [ \_ -> Expect.notEqual (matricesOf selected) (matricesOf tipped)
+                        , \_ ->
+                            Build.view selected
+                                |> Query.fromHtml
+                                |> Expect.all
+                                    [ Query.has [ Selector.attribute (Attr.attribute "data-testid" "tip-forward-button") ]
+                                    , Query.has [ Selector.attribute (Attr.attribute "data-testid" "camera-globe-toggle") ]
+                                    , Query.hasNot [ Selector.attribute (Attr.attribute "data-testid" "camera-globe-overlay") ]
+                                    ]
+                        , \_ ->
+                            Build.view globeOpen
+                                |> Query.fromHtml
+                                |> Query.has [ Selector.attribute (Attr.attribute "data-testid" "camera-globe-overlay") ]
+                        , \_ ->
+                            Build.view globeClosed
+                                |> Query.fromHtml
+                                |> Query.hasNot [ Selector.attribute (Attr.attribute "data-testid" "camera-globe-overlay") ]
+                        ]
+                        ()
             ]
         , describe "Pages.CityView HUD & Inspector UI rendering"
             [ test "top HUD renders frosted header with stats pill and controls" <|

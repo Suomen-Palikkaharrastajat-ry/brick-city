@@ -35,6 +35,7 @@ import Component.Navbar as Navbar
 import DesignTokens.Colors as Brand
 import Dict
 import FeatherIcons
+import Game.QrShare as QrShare
 import Game.Quality as Quality exposing (QualityMode(..), QualityTier(..))
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, h2, input, label, p, section, span, text)
@@ -1027,7 +1028,7 @@ viewCollabLobby data actions =
                     , span [] [ text (T.copyInviteLink lang) ]
                     ]
                 ]
-            , viewQrCode roomUrl
+            , viewQrCode lang roomUrl
             , span [ Attr.class "text-[11px] text-slate-400 text-center" ]
                 [ text (T.qrInviteHint lang) ]
             , div [ Attr.class "w-full flex flex-col gap-1.5" ]
@@ -1261,10 +1262,10 @@ viewSettingsPanel data actions =
         ]
 
 
-viewQrCode : String -> Html msg
-viewQrCode url =
-    case QRCode.fromString url of
-        Ok qr ->
+viewQrCode : Language -> String -> Html msg
+viewQrCode lang url =
+    case QrShare.qrCode url of
+        QrShare.QrReady qr ->
             div
                 [ Attr.attribute "data-testid" "menu-room-qrcode"
                 , Attr.style "background" "#ffffff"
@@ -1280,8 +1281,12 @@ viewQrCode url =
                     qr
                 ]
 
-        Err _ ->
-            text ""
+        QrShare.TooLong _ ->
+            p
+                [ Attr.attribute "data-testid" "menu-room-qrcode-too-long"
+                , Attr.class "text-[11px] text-amber-300 text-center"
+                ]
+                [ text (T.tr lang "Link is too long for a QR code — copy the link instead." "Linkki on liian pitkä QR-koodiksi — kopioi linkki sen sijaan.") ]
 
 
 boolStr : Bool -> String

@@ -7,6 +7,7 @@ module City.Editor exposing
     , categoriesForDrawer
     , defaultColour
     , dropMatrix
+    , dropMatrixInCache
     , isBaseplatePlacement
     , palette
     , partCategories
@@ -19,11 +20,11 @@ and bounded stud-grid placement rules for the Brick City Element Editor.
 -}
 
 import City.Bounds as Bounds
-import Dict
-import LDraw.Connectivity as Connectivity exposing (BoundingBox3D, ConnectionType(..))
+import Game.DropPlacement as DropPlacement
 import LDraw.Document as Document exposing (Document, Placement)
+import LDraw.Resolve exposing (PartCache)
 import Math.Matrix4 as Mat4 exposing (Mat4)
-import Math.Vector3 as Vec3 exposing (Vec3, vec3)
+import Math.Vector3 as Vec3 exposing (vec3)
 import Set exposing (Set)
 
 
@@ -283,339 +284,46 @@ recolorBaseplate colour doc =
 -- ── Bounded Drop Matrix ──────────────────────────────────────────────────────
 
 
-type alias WorldPart =
-    { part : String
-    , matrix : Mat4
+dropOptions : DropPlacement.Options
+dropOptions =
+    { hangClips = False
+    , liftUntilClear = False
+    , lot =
+        Just
+            { halfWidth = Bounds.lotHalfLdu
+            , maxHeight = Bounds.maxHeightLdu
+            , floorY = Bounds.baseplateBottomY
+            }
+    , emptyTarget = Just (vec3 0 0 0)
     }
 
 
 {-| Choose a free stud spot inside the 8x8 lot (`-80..80` X/Z, height `<= 32`
-plates) near the selected placement or lot center.
+plates) near the selected placement or lot center, using the catalog
+connectivity table.
 -}
 dropMatrix : Document -> Set Int -> String -> Mat4
 dropMatrix doc selection partFile =
-    let
-        everything =
-            Document.mainPlacements doc |> List.concatMap (worldParts doc)
+    dropMatrixWith DropPlacement.catalogLookup doc selection partFile
 
-        selected =
+
+{-| Choose a free stud spot inside the 8x8 lot using the loaded `PartCache`
+(connection table first, then connection primitives and geometry bounds of
+loaded parts via `Game.DropPlacement.cacheLookup`).
+-}
+dropMatrixInCache : PartCache -> Document -> Set Int -> String -> Mat4
+dropMatrixInCache cache doc selection partFile =
+    dropMatrixWith (DropPlacement.cacheLookup cache) doc selection partFile
+
+
+dropMatrixWith : DropPlacement.Lookup -> Document -> Set Int -> String -> Mat4
+dropMatrixWith lookup doc selection partFile =
+    DropPlacement.place dropOptions
+        lookup
+        { everything = Document.mainPlacements doc |> List.concatMap (DropPlacement.worldParts doc)
+        , selected =
             Document.mainPlacements doc
                 |> List.filter (\p -> Set.member p.id selection && not (isBaseplatePlacement p))
-                |> List.concatMap (worldParts doc)
-
-        targetBox =
-            unionBoxes
-                (List.map worldBox
-                    (if List.isEmpty selected then
-                        everything
-
-                     else
-                        selected
-                    )
-                )
-
-        target =
-            if List.isEmpty selected then
-                vec3 0 0 0
-
-            else
-                boxCentre targetBox
-
-        newPart =
-            localInfo partFile
-    in
-    if List.isEmpty newPart.antiStuds then
-        restOn
-            (if List.isEmpty selected then
-                everything
-
-             else
-                selected
-            )
-            newPart
-            target
-
-    else
-        case studSpot everything newPart target of
-            Just translation ->
-                Mat4.makeTranslate translation
-
-            Nothing ->
-                restOn everything newPart target
-
-
-restOn : List WorldPart -> LocalInfo -> Vec3 -> Mat4
-restOn below info target =
-    let
-        rawX =
-            snap20 (Vec3.getX target)
-
-        rawZ =
-            snap20 (Vec3.getZ target)
-
-        x =
-            clamp (-Bounds.lotHalfLdu - Vec3.getX info.box.min) (Bounds.lotHalfLdu - Vec3.getX info.box.max) rawX
-                |> snap20
-
-        z =
-            clamp (-Bounds.lotHalfLdu - Vec3.getZ info.box.min) (Bounds.lotHalfLdu - Vec3.getZ info.box.max) rawZ
-                |> snap20
-
-        footprint =
-            shiftBox (vec3 x 0 z) info.box
-
-        belowBoxes =
-            List.filterMap worldBox below
-
-        under =
-            List.filter (\b -> overlapsAcross footprint b) belowBoxes
-
-        topY =
-            (if List.isEmpty under then
-                belowBoxes
-
-             else
-                under
-            )
-                |> List.map (.min >> Vec3.getY)
-                |> List.minimum
-                |> Maybe.withDefault 0
-
-        candidateY =
-            topY + studHeight - Vec3.getY info.box.max
-    in
-    Mat4.makeTranslate3 x (max (-Bounds.maxHeightLdu - Vec3.getY info.box.min) candidateY) z
-
-
-snap20 : Float -> Float
-snap20 v =
-    toFloat (round (v / 20)) * 20
-
-
-studHeight : Float
-studHeight =
-    4
-
-
-studSpot : List WorldPart -> LocalInfo -> Vec3 -> Maybe Vec3
-studSpot everything info target =
-    let
-        covered =
-            everything
-                |> List.concatMap (worldPoints AntiStud)
-                |> List.map (.position >> key)
-                |> Set.fromList
-
-        free =
-            everything
-                |> List.concatMap (worldPoints Stud)
-                |> List.filter (\s -> Vec3.getY s.normal < -0.7 && not (Set.member (key s.position) covered))
-
-        freeKeys =
-            free |> List.map (.position >> key) |> Set.fromList
-
-        boxes =
-            List.map worldBox everything |> List.filterMap identity
-
-        candidates =
-            free
-                |> List.concatMap (\s -> List.map (\a -> Vec3.sub s.position a) info.antiStuds)
-                |> List.map (\t -> ( key t, t ))
-                |> Dict.fromList
-                |> Dict.values
-
-        withinLot translation =
-            let
-                b =
-                    shiftBox translation info.box
-            in
-            Vec3.getX b.min
-                >= -Bounds.lotHalfLdu
-                - 0.5
-                && Vec3.getX b.max
-                <= Bounds.lotHalfLdu
-                + 0.5
-                && Vec3.getZ b.min
-                >= -Bounds.lotHalfLdu
-                - 0.5
-                && Vec3.getZ b.max
-                <= Bounds.lotHalfLdu
-                + 0.5
-                && Vec3.getY b.min
-                >= -Bounds.maxHeightLdu
-                - 4.5
-                && Vec3.getY b.max
-                <= Bounds.baseplateBottomY
-                + 0.5
-
-        matched translation =
-            List.length (List.filter (\a -> Set.member (key (Vec3.add a translation)) freeKeys) info.antiStuds)
-
-        clear translation =
-            withinLot translation && not (List.any (overlaps (shiftBox translation info.box)) boxes)
-    in
-    candidates
-        |> List.filter clear
-        |> List.map (\t -> ( ( -(matched t), round (horizontalDistance t target), Vec3.getY t ), t ))
-        |> List.sortBy Tuple.first
-        |> List.head
-        |> Maybe.map Tuple.second
-
-
-horizontalDistance : Vec3 -> Vec3 -> Float
-horizontalDistance a b =
-    sqrt ((Vec3.getX a - Vec3.getX b) ^ 2 + (Vec3.getZ a - Vec3.getZ b) ^ 2)
-
-
-key : Vec3 -> ( Int, Int, Int )
-key v =
-    ( round (Vec3.getX v), round (Vec3.getY v), round (Vec3.getZ v) )
-
-
-worldParts : Document -> Placement -> List WorldPart
-worldParts doc placement =
-    worldPartsHelp doc 0 Mat4.identity placement
-
-
-worldPartsHelp : Document -> Int -> Mat4 -> Placement -> List WorldPart
-worldPartsHelp doc depth parent placement =
-    let
-        matrix =
-            Mat4.mul parent placement.matrix
-    in
-    if depth < 8 && Document.isSubmodelReference placement doc then
-        Document.placementsOf placement.part doc
-            |> List.concatMap (worldPartsHelp doc (depth + 1) matrix)
-
-    else
-        [ { part = placement.part, matrix = matrix } ]
-
-
-type alias LocalInfo =
-    { antiStuds : List Vec3
-    , box : BoundingBox3D
-    }
-
-
-localInfo : String -> LocalInfo
-localInfo partFile =
-    case Connectivity.knownCatalogPart partFile of
-        Just conn ->
-            { antiStuds =
-                conn.connections
-                    |> List.filter (\c -> c.connType == AntiStud && Vec3.getY c.normal > 0.7)
-                    |> List.map .localPosition
-            , box =
-                unionBoxes (List.map Just conn.boundingBoxes)
-                    |> Maybe.withDefault defaultBox
-            }
-
-        Nothing ->
-            { antiStuds = [], box = defaultBox }
-
-
-defaultBox : BoundingBox3D
-defaultBox =
-    { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
-
-
-worldPoints : ConnectionType -> WorldPart -> List { position : Vec3, normal : Vec3 }
-worldPoints kind wp =
-    case Connectivity.knownCatalogPart wp.part of
-        Just conn ->
-            conn.connections
-                |> List.filter (\c -> c.connType == kind)
-                |> List.map
-                    (\c ->
-                        let
-                            position =
-                                Mat4.transform wp.matrix c.localPosition
-                        in
-                        { position = position
-                        , normal = Vec3.sub (Mat4.transform wp.matrix (Vec3.add c.localPosition c.normal)) position
-                        }
-                    )
-
-        Nothing ->
-            []
-
-
-worldBox : WorldPart -> Maybe BoundingBox3D
-worldBox wp =
-    let
-        box =
-            (localInfo wp.part).box
-
-        corners =
-            [ vec3 (Vec3.getX box.min) (Vec3.getY box.min) (Vec3.getZ box.min)
-            , vec3 (Vec3.getX box.max) (Vec3.getY box.min) (Vec3.getZ box.min)
-            , vec3 (Vec3.getX box.min) (Vec3.getY box.max) (Vec3.getZ box.min)
-            , vec3 (Vec3.getX box.min) (Vec3.getY box.min) (Vec3.getZ box.max)
-            , vec3 (Vec3.getX box.max) (Vec3.getY box.max) (Vec3.getZ box.min)
-            , vec3 (Vec3.getX box.max) (Vec3.getY box.min) (Vec3.getZ box.max)
-            , vec3 (Vec3.getX box.min) (Vec3.getY box.max) (Vec3.getZ box.max)
-            , vec3 (Vec3.getX box.max) (Vec3.getY box.max) (Vec3.getZ box.max)
-            ]
-                |> List.map (Mat4.transform wp.matrix)
-    in
-    boundsOf corners
-
-
-boundsOf : List Vec3 -> Maybe BoundingBox3D
-boundsOf points =
-    case points of
-        [] ->
-            Nothing
-
-        first :: rest ->
-            Just
-                (List.foldl
-                    (\p acc ->
-                        { min = vec3 (min (Vec3.getX p) (Vec3.getX acc.min)) (min (Vec3.getY p) (Vec3.getY acc.min)) (min (Vec3.getZ p) (Vec3.getZ acc.min))
-                        , max = vec3 (max (Vec3.getX p) (Vec3.getX acc.max)) (max (Vec3.getY p) (Vec3.getY acc.max)) (max (Vec3.getZ p) (Vec3.getZ acc.max))
-                        }
-                    )
-                    { min = first, max = first }
-                    rest
-                )
-
-
-unionBoxes : List (Maybe BoundingBox3D) -> Maybe BoundingBox3D
-unionBoxes boxes =
-    boxes
-        |> List.filterMap identity
-        |> List.concatMap (\b -> [ b.min, b.max ])
-        |> boundsOf
-
-
-boxCentre : Maybe BoundingBox3D -> Vec3
-boxCentre box =
-    case box of
-        Just b ->
-            Vec3.scale 0.5 (Vec3.add b.min b.max)
-
-        Nothing ->
-            vec3 0 0 0
-
-
-shiftBox : Vec3 -> BoundingBox3D -> BoundingBox3D
-shiftBox t b =
-    { min = Vec3.add b.min t, max = Vec3.add b.max t }
-
-
-overlapsAcross : BoundingBox3D -> BoundingBox3D -> Bool
-overlapsAcross a b =
-    let
-        apart getter =
-            getter a.max - 2 <= getter b.min || getter b.max - 2 <= getter a.min
-    in
-    not (apart Vec3.getX || apart Vec3.getZ)
-
-
-overlaps : BoundingBox3D -> BoundingBox3D -> Bool
-overlaps a b =
-    let
-        apart getter slack =
-            getter a.max - slack <= getter b.min || getter b.max - slack <= getter a.min
-    in
-    not (apart Vec3.getX 2 || apart Vec3.getY (studHeight + 1) || apart Vec3.getZ 2)
+                |> List.concatMap (DropPlacement.worldParts doc)
+        }
+        partFile

@@ -49,9 +49,13 @@ import City.Types exposing (ElementCategory, LotCoord)
 import DesignTokens.Colors as Brand
 import Dict exposing (Dict)
 import FeatherIcons
-import Game.BuilderPad as BuilderPad exposing (GamepadRepeat, RepeatDir(..), RepeatSource(..))
+import Game.BuilderCamera as BuilderCamera
+import Game.BuilderHealth as BuilderHealth
+import Game.BuilderLayout as BuilderLayout
+import Game.BuilderPad as BuilderPad exposing (GamepadRepeat, RepeatDir(..), RepeatSource(..), YButtonState)
+import Game.BuilderToolbar as BuilderToolbar
 import Game.Gamepad as Gamepad
-import Game.MoveMode as MoveMode exposing (StepSize(..))
+import Game.MoveMode as MoveMode
 import Game.Ports as GamePorts
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, h3, input, p, span, text, textarea)
@@ -67,6 +71,9 @@ import Set exposing (Set)
 import Studio.Core as Core
 import Studio.Health as Health
 import Studio.Shortcuts as StudioShortcuts exposing (TurnDirection(..))
+import Studio.Step as Step exposing (StepSize(..))
+import Task
+import Time
 import UI.PartCard as PartCard
 import Viewport
 
@@ -110,6 +117,10 @@ type alias Model =
     , hasBoundsViolation : Bool
     , xboxConnected : Bool
     , stepSize : StepSize
+    , moveMode : Maybe (Set Int)
+    , lastTap : Maybe MoveMode.LastTap
+    , cameraGlobe : BuilderCamera.State
+    , yButton : YButtonState
     , drawerCursor : Int
     , gamepadRepeat : Maybe GamepadRepeat
     }
@@ -152,6 +163,18 @@ type Msg
     | CopyBuildLink
     | CatalogFilterChanged String
     | CanvasTapped
+    | TapTimed Time.Posix
+    | OpenMoveMode
+    | CloseMoveMode
+    | SetStepSize StepSize
+    | MoveSelected StudioShortcuts.NudgeDirection
+    | ToggleCameraGlobe
+    | CloseCameraGlobe
+    | GlobePress ( Float, Float )
+    | GlobeMove ( Float, Float )
+    | GlobeRelease
+    | GlobeZoom Float
+    | GlobeZoomDone
     | FileContentReceived String
     | FileLoadError String
     | NoOp
@@ -242,6 +265,10 @@ init config coord initial =
             , hasBoundsViolation = initialMeasure.hasBoundsViolation
             , xboxConnected = False
             , stepSize = Stud
+            , moveMode = Nothing
+            , lastTap = Nothing
+            , cameraGlobe = BuilderCamera.init
+            , yButton = BuilderPad.yIdle
             , drawerCursor = 0
             , gamepadRepeat = Nothing
             }
@@ -446,8 +473,11 @@ update msg model =
             else
                 model
 
-        ( next, cmd, outcome ) =
+        ( nextRaw, cmd, outcome ) =
             updateModel msg prepared
+
+        next =
+            keepMoveMode prepared nextRaw
     in
     if tabDrawerHeight next next.activeTab /= tabDrawerHeight model model.activeTab then
         let
@@ -481,8 +511,8 @@ updateModel msg model =
                 beforeCacheCount =
                     Dict.size model.studio.viewport.partCache
 
-                ( next, cmd ) =
-                    runCore (Core.update studioMsg) model
+                ( next, cmd, events ) =
+                    runCoreEvents (Core.update studioMsg) model
 
                 afterDoc =
                     Core.getDocument next.studio
@@ -496,18 +526,25 @@ updateModel msg model =
                 needsTidyRefresh =
                     not (Core.isDragging next.studio)
                         && (needsBoundsRefresh || wasDragging || afterCacheCount /= beforeCacheCount)
+
+                refreshed =
+                    if needsTidyRefresh then
+                        withTidy next
+
+                    else if needsBoundsRefresh then
+                        withMeasuredBounds next
+
+                    else
+                        next
             in
-            ( if needsTidyRefresh then
-                withTidy next
+            if List.any isDoubleClick events then
+                ( openMoveMode refreshed, cmd, Stay )
 
-              else if needsBoundsRefresh then
-                withMeasuredBounds next
+            else if List.any isTap events then
+                ( refreshed, Cmd.batch [ cmd, Task.perform TapTimed Time.now ], Stay )
 
-              else
-                next
-            , cmd
-            , Stay
-            )
+            else
+                ( refreshed, cmd, Stay )
 
         PickColour code ->
             let
@@ -543,7 +580,7 @@ updateModel msg model =
                     Core.getDocument model.studio
 
                 matrix =
-                    Editor.dropMatrix doc model.studio.selection file
+                    Editor.dropMatrixInCache model.studio.viewport.partCache doc model.studio.selection file
 
                 closed =
                     { model | activePart = file, notice = Nothing }
@@ -680,7 +717,7 @@ updateModel msg model =
                 ( studio, cmd ) =
                     Core.fitView model.studio
             in
-            ( { model | studio = studio }, Cmd.map StudioMsg cmd, Stay )
+            ( { model | studio = studio, cameraGlobe = BuilderCamera.reset model.cameraGlobe }, Cmd.map StudioMsg cmd, Stay )
 
         Finish ->
             let
@@ -811,6 +848,101 @@ updateModel msg model =
         CanvasTapped ->
             ( { model | notice = Nothing }, Cmd.none, Stay )
 
+        TapTimed posix ->
+            let
+                res =
+                    MoveMode.recordTap (isLockedBase model) model.studio (Time.posixToMillis posix) model.lastTap
+            in
+            case res.opened of
+                Just selection ->
+                    ( { model | lastTap = res.lastTap, moveMode = Just selection, notice = Nothing }, Cmd.none, Stay )
+
+                Nothing ->
+                    ( { model | lastTap = res.lastTap }, Cmd.none, Stay )
+
+        OpenMoveMode ->
+            ( openMoveMode model, Cmd.none, Stay )
+
+        CloseMoveMode ->
+            ( { model | moveMode = Nothing }, Cmd.none, Stay )
+
+        SetStepSize size ->
+            if model.moveMode /= Nothing then
+                ( { model | stepSize = size, studio = Core.setFineMove (size == Bit) model.studio }, Cmd.none, Stay )
+
+            else
+                ( model, Cmd.none, Stay )
+
+        MoveSelected direction ->
+            if model.moveMode /= Nothing && canMove model then
+                let
+                    beforeDoc =
+                        Core.getDocument model.studio
+
+                    ( moved, cmd ) =
+                        runCore (MoveMode.withoutLockedBase (isLockedBase model) (MoveMode.moveSelected model.stepSize direction)) model
+
+                    afterDoc =
+                        Core.getDocument moved.studio
+                in
+                ( if afterDoc /= beforeDoc then
+                    withTidy moved
+
+                  else
+                    moved
+                , cmd
+                , Stay
+                )
+
+            else
+                ( model, Cmd.none, Stay )
+
+        ToggleCameraGlobe ->
+            ( { model | cameraGlobe = BuilderCamera.toggle model.cameraGlobe }, Cmd.none, Stay )
+
+        CloseCameraGlobe ->
+            ( { model | cameraGlobe = BuilderCamera.close model.cameraGlobe }, Cmd.none, Stay )
+
+        GlobePress point ->
+            ( { model | cameraGlobe = BuilderCamera.startDrag model.studio.viewport.camera point model.cameraGlobe }, Cmd.none, Stay )
+
+        GlobeMove point ->
+            let
+                ( orbit, nextGlobe ) =
+                    BuilderCamera.moveDrag point model.cameraGlobe
+            in
+            case orbit of
+                Just ( dAz, dEl ) ->
+                    ( { model | cameraGlobe = nextGlobe, studio = Core.orbitCamera dAz dEl 0 model.studio }, Cmd.none, Stay )
+
+                Nothing ->
+                    ( { model | cameraGlobe = nextGlobe }, Cmd.none, Stay )
+
+        GlobeRelease ->
+            let
+                ( orbit, nextGlobe ) =
+                    BuilderCamera.releaseDrag model.studio.viewport.camera model.cameraGlobe
+            in
+            case orbit of
+                Just ( dAz, dEl ) ->
+                    ( { model | cameraGlobe = nextGlobe, studio = Core.orbitCamera dAz dEl 0 model.studio }, Cmd.none, Stay )
+
+                Nothing ->
+                    ( { model | cameraGlobe = nextGlobe }, Cmd.none, Stay )
+
+        GlobeZoom level ->
+            let
+                delta =
+                    BuilderCamera.zoom model.studio.viewport.camera level
+
+                ( next, cmd ) =
+                    runCoreUnchecked (Core.update (Core.ViewportMsg (Viewport.Wheel delta))) model
+            in
+            ( next, cmd, Stay )
+
+        GlobeZoomDone ->
+            ( model, Cmd.none, Stay )
+
         FileContentReceived raw ->
             loadImportedInput raw model
 
@@ -879,6 +1011,15 @@ and tell the builder why!
 runCore : (Core.Model -> ( Core.Model, Cmd Core.Msg, List Core.Event )) -> Model -> ( Model, Cmd Msg )
 runCore step model =
     let
+        ( next, cmd, _ ) =
+            runCoreEvents step model
+    in
+    ( next, cmd )
+
+
+runCoreEvents : (Core.Model -> ( Core.Model, Cmd Core.Msg, List Core.Event )) -> Model -> ( Model, Cmd Msg, List Core.Event )
+runCoreEvents step model =
+    let
         wasDragging =
             Core.isDragging model.studio
 
@@ -916,15 +1057,17 @@ runCore step model =
                 in
                 ( { model | studio = cancelled, notice = Just msgText }
                 , Cmd.batch (Cmd.map StudioMsg cancelCmd :: List.map eventCmd cancelEvents)
+                , cancelEvents
                 )
 
             else
-                ( { model | notice = Just msgText }, Cmd.none )
+                ( { model | notice = Just msgText }, Cmd.none, [] )
     in
     if not baseOk then
         if isNowDragging then
             ( { model | studio = studio, notice = Just (T.editorKeepBaseText model.language) }
             , Cmd.batch (Cmd.map StudioMsg cmd :: List.map eventCmd events)
+            , events
             )
 
         else
@@ -935,12 +1078,14 @@ runCore step model =
             Ok _ ->
                 ( { model | studio = studio, notice = Nothing }
                 , Cmd.batch (Cmd.map StudioMsg cmd :: List.map eventCmd events)
+                , events
                 )
 
             Err (issue :: _) ->
                 if isNowDragging then
                     ( { model | studio = studio, notice = Just (T.boundsIssueText model.language issue) }
                     , Cmd.batch (Cmd.map StudioMsg cmd :: List.map eventCmd events)
+                    , events
                     )
 
                 else
@@ -949,12 +1094,67 @@ runCore step model =
             Err [] ->
                 ( { model | studio = studio, notice = Nothing }
                 , Cmd.batch (Cmd.map StudioMsg cmd :: List.map eventCmd events)
+                , events
                 )
 
     else
         ( { model | studio = studio }
         , Cmd.batch (Cmd.map StudioMsg cmd :: List.map eventCmd events)
+        , events
         )
+
+
+isLockedBase : Model -> Document.Placement -> Bool
+isLockedBase model placement =
+    model.baseLocked && Editor.isBaseplatePlacement placement
+
+
+canMove : Model -> Bool
+canMove model =
+    MoveMode.canMove (isLockedBase model) model.studio
+
+
+openMoveMode : Model -> Model
+openMoveMode model =
+    case MoveMode.openSelection (isLockedBase model) model.studio of
+        Just selection ->
+            { model | moveMode = Just selection, notice = Nothing }
+
+        Nothing ->
+            model
+
+
+keepMoveMode : Model -> Model -> Model
+keepMoveMode before after =
+    let
+        otherTabOpened =
+            after.activeTab /= before.activeTab && not (isPartDrawerTab after.activeTab)
+    in
+    if MoveMode.keepOpen after.moveMode after.studio otherTabOpened then
+        after
+
+    else
+        { after | moveMode = Nothing }
+
+
+isDoubleClick : Core.Event -> Bool
+isDoubleClick event =
+    case event of
+        Core.DoubleClickedAt _ _ ->
+            True
+
+        _ ->
+            False
+
+
+isTap : Core.Event -> Bool
+isTap event =
+    case event of
+        Core.TappedAt _ _ ->
+            True
+
+        _ ->
+            False
 
 
 eventCmd : Core.Event -> Cmd Msg
@@ -1019,22 +1219,30 @@ subscriptions model =
 
 dockHeightFor : Model -> Int
 dockHeightFor model =
-    if model.height <= shortScreenHeight then
-        -- A phone on its side: the dock's tabs and tools stay on one row that
-        -- scrolls sideways (`short:` in `dockHeaderRow`), so one row's height
-        -- leaves the palette its full size.
-        156
+    let
+        baseHeight =
+            if BuilderLayout.isShortLandscape model.height then
+                -- A phone on its side: the dock's tabs and tools stay on one row that
+                -- scrolls sideways (`short:` in `dockHeaderRow`), so one row's height
+                -- leaves the palette its full size.
+                164
 
-    else if model.width < 640 then
-        -- A phone upright: colours get a row of their own above the parts
-        -- (`partsDrawerBody`), so the parts row is not pushed off the screen.
-        264
+            else if BuilderLayout.isNarrow model.width then
+                -- A phone upright: colours get a row of their own above the parts
+                -- (`partsDrawerBody`), so the parts row is not pushed off the screen.
+                272
 
-    else if model.width < 768 then
-        196
+            else if BuilderLayout.isTablet model.width then
+                204
+
+            else
+                164
+    in
+    if model.moveMode /= Nothing && BuilderLayout.isNarrow model.width then
+        baseHeight + 50
 
     else
-        156
+        baseHeight
 
 
 {-| The tallest screen counted as short (a phone on its side); `main.css`'s
@@ -1042,7 +1250,7 @@ dockHeightFor model =
 -}
 shortScreenHeight : Int
 shortScreenHeight =
-    520
+    BuilderLayout.shortScreenHeight
 
 
 templatesDrawerHeight : Model -> Int
@@ -1104,6 +1312,24 @@ view model =
             ]
         , topBar model measured.heightPlates hasViolations
         , noticeView model
+        , if BuilderCamera.isOpen model.cameraGlobe then
+            BuilderCamera.viewOverlay
+                { camera = model.studio.viewport.camera
+                , lightDirection = Core.lightDirection model.studio
+                , onPress = GlobePress
+                , onMove = GlobeMove
+                , onRelease = GlobeRelease
+                , onZoom = GlobeZoom
+                , onZoomDone = GlobeZoomDone
+                , onReset = FitView
+                , extras = []
+                , closeLabel = T.tr model.language "Close camera globe" "Sulje kamerapallo"
+                , onClose = CloseCameraGlobe
+                , bottomOffset = tabDrawerHeight model model.activeTab
+                }
+
+          else
+            text ""
         , bottomDock model
         , case model.activeTab of
             ImportBuildTab ->
@@ -1162,7 +1388,8 @@ topBar model heightPlates hasViolations =
             tidyCount > 0
     in
     div
-        [ Attr.class "absolute top-0 left-0 right-0 z-30 flex flex-wrap items-center justify-between gap-2 p-2.5 sm:p-3 pointer-events-none"
+        [ Attr.class "absolute top-0 left-0 right-0 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none"
+        , Attr.style "padding" BuilderLayout.safeTopBarPadding
         , Attr.attribute "data-testid" "builder-topbar"
         ]
         [ div [ Attr.class "pointer-events-auto flex items-center gap-1.5 min-w-0" ]
@@ -1319,6 +1546,12 @@ topBar model heightPlates hasViolations =
                     ]
                     [ XboxHints.smallHintOrIcon model.xboxConnected BtnR3 (FeatherIcons.maximize |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml []) ]
                 ]
+            , BuilderCamera.viewToggleButton
+                { open = BuilderCamera.isOpen model.cameraGlobe
+                , label = T.tr lang "Camera globe" "Kamerapallo"
+                , onToggle = ToggleCameraGlobe
+                , testId = Just "camera-globe-toggle"
+                }
             ]
         ]
 
@@ -1356,8 +1589,9 @@ bottomDock model =
     in
     div
         [ Attr.attribute "data-testid" "builder-dock"
-        , Attr.class "absolute left-0 right-0 bottom-0 z-20 flex flex-col gap-2 px-3 py-2 bg-slate-900/85 backdrop-blur-md border-t border-white/15 shadow-2xl box-border"
-        , Attr.style "height" (px height)
+        , Attr.class "absolute left-0 right-0 bottom-0 z-20 flex flex-col gap-2 bg-slate-900/85 backdrop-blur-md border-t border-white/15 shadow-2xl box-border"
+        , Attr.style "padding" BuilderLayout.safeDockPadding
+        , Attr.style "height" (BuilderLayout.safeDockHeightCss height)
         ]
         [ dockHeaderRow model
         , if isTemplates then
@@ -1429,8 +1663,45 @@ dockHeaderRow model =
                         []
                    )
             )
-        , dockActionToolbar model (not isTemplates)
+        , if model.moveMode /= Nothing && not isTemplates then
+            movementControls model
+
+          else
+            dockActionToolbar model (not isTemplates)
         ]
+
+
+movementControls : Model -> Html Msg
+movementControls model =
+    let
+        lang =
+            model.language
+    in
+    MoveMode.toolbar
+        { language = lang
+        , width = model.width
+        , movable = canMove model
+        , canUndo = Core.canUndo model.studio
+        , canRedo = Core.canRedo model.studio
+        , stepSize = model.stepSize
+        , toolbarLabel = T.tr lang "Movement tools" "Siirtotyökalut"
+        , undoLabel = T.tr lang "Undo" "Kumoa"
+        , redoLabel = T.tr lang "Redo" "Tee uudelleen"
+        , moveLeftLabel = T.tr lang "Move left" "Siirrä vasemmalle"
+        , moveRightLabel = T.tr lang "Move right" "Siirrä oikealle"
+        , moveAwayLabel = T.tr lang "Move away" "Siirrä loitommas"
+        , moveTowardLabel = T.tr lang "Move toward" "Siirrä lähemmäs"
+        , moveUpLabel = T.tr lang "Move up" "Siirrä ylös"
+        , moveDownLabel = T.tr lang "Move down" "Siirrä alas"
+        , stepGroupLabel = T.tr lang "Move step" "Siirtoaskel"
+        , bitLabel = T.tr lang "Bit" "Pikku"
+        , doneLabel = T.tr lang "Done" "Valmis"
+        , onUndo = Undo
+        , onRedo = Redo
+        , onMove = MoveSelected
+        , onSetStepSize = SetStepSize
+        , onClose = CloseMoveMode
+        }
 
 
 dockActionToolbar : Model -> Bool -> Html Msg
@@ -1445,56 +1716,115 @@ dockActionToolbar model showPartTools =
         onBase =
             baseSelected model
 
+        canEditSelection =
+            hasSelection && not onBase
+
         tidyCount =
             List.length model.tidyFixes
-
-        wide =
-            model.width >= 640
     in
-    div
-        [ Attr.attribute "role" "toolbar"
-        , Attr.class "flex short:shrink-0 items-center gap-1 overflow-x-auto palette-scroll-x max-w-full short:max-w-none"
-        ]
-        [ toolButton model.xboxConnected (Just BtnView) "undo-button" (T.tr lang "Undo" "Kumoa") FeatherIcons.cornerUpLeft (enabledIf (Core.canUndo model.studio) Undo)
-        , toolButton model.xboxConnected Nothing "redo-button" (T.tr lang "Redo" "Tee uudelleen") FeatherIcons.cornerUpRight (enabledIf (Core.canRedo model.studio) Redo)
-        , tidyUpButton lang tidyCount
-        , boundsSafetyBadge model
-        , span [ Attr.class "w-px h-5 bg-white/15 mx-0.5 shrink-0" ] []
-        , toolButton model.xboxConnected Nothing "turn-left-button" (T.tr lang "Turn left" "Käännä vasemmalle") FeatherIcons.rotateCcw (enabledIf (hasSelection && not onBase) (Turn TurnLeft))
-        , toolButton model.xboxConnected (Just BtnY) "turn-right-button" (T.tr lang "Turn right" "Käännä oikealle") FeatherIcons.rotateCw (enabledIf (hasSelection && not onBase) (Turn TurnRight))
-        , toolButton model.xboxConnected (Just BtnRT) "raise-button" (T.tr lang "Raise" "Nosta") FeatherIcons.arrowUp (enabledIf (hasSelection && not onBase) Raise)
-        , toolButton model.xboxConnected (Just BtnLT) "lower-button" (T.tr lang "Lower" "Laske") FeatherIcons.arrowDown (enabledIf (hasSelection && not onBase) Lower)
-        , if wide then
-            toolButton model.xboxConnected Nothing "copy-part-button" (T.tr lang "Copy" "Kopioi") FeatherIcons.copy (enabledIf (hasSelection && not onBase) CopySelected)
+    BuilderToolbar.view
+        { toolbarLabel = T.tr lang "Part tools" "Palatyökalut"
+        , testId = "builder-action-toolbar"
+        , xboxConnected = model.xboxConnected
+        , leading =
+            [ BuilderHealth.viewTidyButton
+                { count = tidyCount
+                , label = T.tidyUpLabel lang
+                , cleanLabel = T.tidyUpCleanLabel lang
+                , compact = BuilderLayout.isNarrow model.width
+                , onClick = TidyUp
+                , testId = Just "tidy-up-button"
+                }
+            , boundsSafetyBadge model
+            ]
+        , undo =
+            { enabled = Core.canUndo model.studio
+            , label = T.tr lang "Undo" "Kumoa"
+            , msg = Undo
+            , xboxHint = Just BtnView
+            , testId = Just "undo-button"
+            }
+        , redo =
+            { enabled = Core.canRedo model.studio
+            , label = T.tr lang "Redo" "Tee uudelleen"
+            , msg = Redo
+            , xboxHint = Nothing
+            , testId = Just "redo-button"
+            }
+        , turnLeft =
+            { enabled = canEditSelection
+            , label = T.tr lang "Turn left" "Käännä vasemmalle"
+            , msg = Turn TurnLeft
+            , xboxHint = Nothing
+            , testId = Just "turn-left-button"
+            }
+        , turnRight =
+            { enabled = canEditSelection
+            , label = T.tr lang "Turn right" "Käännä oikealle"
+            , msg = Turn TurnRight
+            , xboxHint = Just BtnY
+            , testId = Just "turn-right-button"
+            }
+        , tipForward =
+            Just
+                { enabled = canEditSelection
+                , label = T.tr lang "Tip forward" "Kallista eteenpäin"
+                , msg = Turn TipForward
+                , xboxHint = Nothing
+                , testId = Just "tip-forward-button"
+                }
+        , raise =
+            { enabled = canEditSelection
+            , label = T.tr lang "Raise" "Nosta"
+            , msg = Raise
+            , xboxHint = Just BtnRT
+            , testId = Just "raise-button"
+            }
+        , lower =
+            { enabled = canEditSelection
+            , label = T.tr lang "Lower" "Laske"
+            , msg = Lower
+            , xboxHint = Just BtnLT
+            , testId = Just "lower-button"
+            }
+        , duplicate = Nothing
+        , copy =
+            Just
+                { enabled = canEditSelection
+                , label = T.tr lang "Copy" "Kopioi"
+                , msg = CopySelected
+                , xboxHint = Nothing
+                , testId = Just "copy-part-button"
+                }
+        , paste =
+            Just
+                { enabled = True
+                , label = T.tr lang "Paste" "Liitä"
+                , msg = PasteSelected
+                , xboxHint = Nothing
+                , testId = Just "paste-part-button"
+                }
+        , delete =
+            { enabled = canEditSelection
+            , label =
+                if onBase then
+                    T.editorKeepBaseText lang
 
-          else
-            text ""
-        , if wide then
-            toolButton model.xboxConnected Nothing "paste-part-button" (T.tr lang "Paste" "Liitä") FeatherIcons.clipboard (Just PasteSelected)
-
-          else
-            text ""
-        , toolButton
-            model.xboxConnected
-            (Just BtnX)
-            "delete-part-button"
-            (if onBase then
-                T.editorKeepBaseText lang
-
-             else
-                T.tr lang "Delete" "Poista"
-            )
-            FeatherIcons.trash2
-            (enabledIf (hasSelection && not onBase) DeleteSelected)
-        , if showPartTools then
-            div [ Attr.class "flex items-center gap-1 pl-1 ml-0.5 border-l border-white/15 shrink-0" ]
+                else
+                    T.tr lang "Delete" "Poista"
+            , msg = DeleteSelected
+            , xboxHint = Just BtnX
+            , testId = Just "delete-part-button"
+            }
+        , trailing =
+            if showPartTools then
                 [ searchToggleButton model
                 , lockButton model
                 ]
 
-          else
-            text ""
-        ]
+            else
+                []
+        }
 
 
 boundsSafetyBadge : Model -> Html Msg
@@ -1538,99 +1868,6 @@ boundsSafetyBadge model =
         ]
         [ icon |> FeatherIcons.withSize 13 |> FeatherIcons.toHtml []
         , span [ Attr.class "hidden sm:inline font-mono text-[11px]" ] [ text textLabel ]
-        ]
-
-
-tidyUpButton : Language -> Int -> Html Msg
-tidyUpButton lang tidyCount =
-    let
-        hasFixes =
-            tidyCount > 0
-
-        label =
-            if hasFixes then
-                T.tidyUpLabel lang ++ " (" ++ String.fromInt tidyCount ++ ")"
-
-            else
-                T.tidyUpLabel lang
-
-        tip =
-            if hasFixes then
-                label
-
-            else
-                T.tidyUpCleanLabel lang
-    in
-    button
-        [ Attr.type_ "button"
-        , onClick TidyUp
-        , Attr.attribute "data-testid" "tidy-up-button"
-        , Attr.title tip
-        , Attr.attribute "aria-label" tip
-        , Attr.disabled (not hasFixes)
-        , Attr.class
-            ("touch-target inline-flex items-center gap-1.5 h-9 px-2.5 rounded-full border text-xs font-extrabold whitespace-nowrap shrink-0 transition-all "
-                ++ (if hasFixes then
-                        "bg-brand-yellow border-brand-yellow text-brand cursor-pointer shadow-md"
-
-                    else
-                        "bg-white/5 border-white/10 text-slate-400 opacity-55 cursor-default"
-                   )
-            )
-        ]
-        [ (if hasFixes then
-            FeatherIcons.crosshair
-
-           else
-            FeatherIcons.checkCircle
-          )
-            |> FeatherIcons.withSize 14
-            |> FeatherIcons.toHtml []
-        , span [ Attr.class "hidden sm:inline" ] [ text label ]
-        , if hasFixes then
-            span [ Attr.class "sm:hidden font-mono" ] [ text (String.fromInt tidyCount) ]
-
-          else
-            text ""
-        ]
-
-
-toolButton : Bool -> Maybe Button -> String -> String -> FeatherIcons.Icon -> Maybe Msg -> Html Msg
-toolButton xboxConnected maybeBtn testId label icon maybeMsg =
-    let
-        enabled =
-            maybeMsg /= Nothing
-    in
-    button
-        ([ Attr.type_ "button"
-         , Attr.attribute "data-testid" testId
-         , Attr.attribute "aria-label" label
-         , Attr.title label
-         , Attr.disabled (not enabled)
-         , Attr.class
-            ("touch-target inline-flex items-center justify-center w-9 h-9 shrink-0 rounded-full border transition-all "
-                ++ (if enabled then
-                        "bg-slate-800/80 border-white/15 text-slate-100 cursor-pointer hover:bg-slate-700"
-
-                    else
-                        "bg-slate-900/35 border-white/5 text-slate-500 opacity-40 cursor-default"
-                   )
-            )
-         ]
-            ++ (case maybeMsg of
-                    Just m ->
-                        [ onClick m ]
-
-                    Nothing ->
-                        []
-               )
-        )
-        [ case maybeBtn of
-            Just btn ->
-                XboxHints.smallHintOrIcon xboxConnected btn (icon |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [])
-
-            Nothing ->
-                icon |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml []
         ]
 
 
@@ -2107,15 +2344,6 @@ boolAttr on =
         "false"
 
 
-enabledIf : Bool -> msg -> Maybe msg
-enabledIf ok msg =
-    if ok then
-        Just msg
-
-    else
-        Nothing
-
-
 px : Int -> String
 px n =
     String.fromInt n ++ "px"
@@ -2138,7 +2366,7 @@ repeat held `Left Stick` / `D-Pad` directions (see `Game.BuilderPad`).
 tickGamepad : Float -> Gamepad.State -> Model -> ( Model, Cmd Msg )
 tickGamepad dtSec pad model =
     if not pad.connected then
-        ( { model | gamepadRepeat = Nothing }, Cmd.none )
+        ( { model | gamepadRepeat = Nothing, yButton = BuilderPad.yIdle }, Cmd.none )
 
     else
         let
@@ -2382,18 +2610,7 @@ applyDirectionStep source dir model =
                     source == FromStick && Core.hasSelection model.studio && not (baseSelected model)
             in
             if canNudge then
-                case dir of
-                    RepeatLeft ->
-                        nudgeSelection StudioShortcuts.Left model
-
-                    RepeatRight ->
-                        nudgeSelection StudioShortcuts.Right model
-
-                    RepeatUp ->
-                        nudgeSelection StudioShortcuts.Away model
-
-                    RepeatDown ->
-                        nudgeSelection StudioShortcuts.Toward model
+                nudgeSelection (BuilderPad.directionToNudge dir) model
 
             else
                 case dir of
@@ -2414,7 +2631,7 @@ applyDirectionStep source dir model =
 builder tabs, part drawers, template drawer, and overlay modals.
 -}
 handleGamepad : Gamepad.State -> Gamepad.Edges -> Model -> ( Model, Cmd Msg, Outcome )
-handleGamepad _ edges model =
+handleGamepad pad edges model =
     let
         stay m =
             ( m, Cmd.none, Stay )
@@ -2436,40 +2653,15 @@ handleGamepad _ edges model =
 
         cycleTab dir m =
             let
-                idx =
-                    tabOrder
-                        |> List.indexedMap Tuple.pair
-                        |> List.filter (\( _, t ) -> t == m.activeTab)
-                        |> List.head
-                        |> Maybe.map Tuple.first
-                        |> Maybe.withDefault 0
-
-                count =
-                    List.length tabOrder
-
-                nextIdx =
-                    modBy count (idx + dir)
-
                 nextTab =
-                    tabOrder
-                        |> List.drop nextIdx
-                        |> List.head
-                        |> Maybe.withDefault BricksTab
+                    BuilderPad.cycleTab tabOrder m.activeTab dir
             in
             update (SelectTab nextTab) { m | drawerCursor = 0, gamepadRepeat = Nothing }
 
         cycleStepSize m =
             let
                 nextSize =
-                    case m.stepSize of
-                        Stud ->
-                            HalfStud
-
-                        HalfStud ->
-                            Bit
-
-                        Bit ->
-                            Stud
+                    Step.cycle m.stepSize
 
                 stepText =
                     case nextSize of
@@ -2491,40 +2683,49 @@ handleGamepad _ edges model =
 
         onBase =
             baseSelected model
+
+        hasMovableSelection =
+            Core.hasSelection model.studio && not onBase
+
+        ( releasedY, shouldTapTurn ) =
+            BuilderPad.releaseY pad.y model.yButton
+
+        yUpdated =
+            { model | yButton = releasedY }
     in
     if edges.start then
-        update Finish model
+        update Finish yUpdated
 
     else if edges.lb then
-        cycleTab -1 model
+        cycleTab -1 yUpdated
 
     else if edges.rb then
-        cycleTab 1 model
+        cycleTab 1 yUpdated
 
     else
         case model.activeTab of
             ImportBuildTab ->
                 if edges.b then
-                    update CloseOverlayTab { model | gamepadRepeat = Nothing }
+                    update CloseOverlayTab { yUpdated | gamepadRepeat = Nothing }
 
                 else if edges.x then
-                    update CopyBuildLink model
+                    update CopyBuildLink yUpdated
 
                 else if edges.y then
-                    update UploadLdrawFile model
+                    update UploadLdrawFile yUpdated
 
                 else
-                    stay model
+                    stay yUpdated
 
             LimitsTab ->
                 if edges.b then
-                    update CloseOverlayTab { model | gamepadRepeat = Nothing }
+                    update CloseOverlayTab { yUpdated | gamepadRepeat = Nothing }
 
                 else if edges.a && not (List.isEmpty model.tidyFixes) then
-                    update TidyUp model
+                    update TidyUp yUpdated
 
                 else
-                    stay model
+                    stay yUpdated
 
             TemplatesTab ->
                 let
@@ -2532,69 +2733,91 @@ handleGamepad _ edges model =
                         List.length Templates.all
                 in
                 if edges.b then
-                    update CloseOverlayTab { model | gamepadRepeat = Nothing }
+                    update CloseOverlayTab { yUpdated | gamepadRepeat = Nothing }
 
                 else if edges.a then
                     case Templates.all |> List.drop (modBy (max 1 total) model.drawerCursor) |> List.head of
                         Just tmpl ->
-                            update (ApplyTemplate tmpl) { model | gamepadRepeat = Nothing }
+                            update (ApplyTemplate tmpl) { yUpdated | gamepadRepeat = Nothing }
+
+                        Nothing ->
+                            stay yUpdated
+
+                else
+                    directionPress yUpdated
+
+            _ ->
+                if edges.back then
+                    update Undo yUpdated
+
+                else if edges.r3 then
+                    update FitView yUpdated
+
+                else if edges.l3 then
+                    cycleStepSize yUpdated
+
+                else if edges.a then
+                    update (AddPart model.activePart) yUpdated
+
+                else if edges.b then
+                    if model.moveMode /= Nothing then
+                        update CloseMoveMode yUpdated
+
+                    else if Core.hasSelection model.studio then
+                        update (StudioMsg (Core.Select Set.empty)) yUpdated
+
+                    else
+                        update Cancel yUpdated
+
+                else if edges.y then
+                    if hasMovableSelection || not (List.isEmpty model.tidyFixes) then
+                        stay { model | yButton = BuilderPad.pressY }
+
+                    else
+                        stay { model | yButton = BuilderPad.yIdle }
+
+                else if pad.y && hasMovableSelection then
+                    case BuilderPad.edgeDirection edges of
+                        Just ( _, dir ) ->
+                            update (Turn (BuilderPad.yChordTurn dir))
+                                { model
+                                    | yButton = BuilderPad.markYChord model.yButton
+                                    , gamepadRepeat = Nothing
+                                }
 
                         Nothing ->
                             stay model
 
-                else
-                    directionPress model
-
-            _ ->
-                if edges.back then
-                    update Undo model
-
-                else if edges.r3 then
-                    update FitView model
-
-                else if edges.l3 then
-                    cycleStepSize model
-
-                else if edges.a then
-                    update (AddPart model.activePart) model
-
-                else if edges.b then
-                    if Core.hasSelection model.studio then
-                        update (StudioMsg (Core.Select Set.empty)) model
-
-                    else
-                        update Cancel model
-
-                else if edges.y then
-                    if Core.hasSelection model.studio && not onBase then
-                        update (Turn TurnRight) model
+                else if shouldTapTurn then
+                    if hasMovableSelection then
+                        update (Turn TurnRight) yUpdated
 
                     else if not (List.isEmpty model.tidyFixes) then
-                        update TidyUp model
+                        update TidyUp yUpdated
 
                     else
-                        stay model
+                        stay yUpdated
 
                 else if edges.x then
-                    if Core.hasSelection model.studio && not onBase then
-                        update DeleteSelected model
+                    if hasMovableSelection then
+                        update DeleteSelected yUpdated
 
                     else
-                        stay model
+                        stay yUpdated
 
                 else if edges.rt then
-                    if Core.hasSelection model.studio && not onBase then
-                        update Raise model
+                    if hasMovableSelection then
+                        update Raise yUpdated
 
                     else
-                        stay model
+                        stay yUpdated
 
                 else if edges.lt then
-                    if Core.hasSelection model.studio && not onBase then
-                        update Lower model
+                    if hasMovableSelection then
+                        update Lower yUpdated
 
                     else
-                        stay model
+                        stay yUpdated
 
                 else
-                    directionPress model
+                    directionPress yUpdated
