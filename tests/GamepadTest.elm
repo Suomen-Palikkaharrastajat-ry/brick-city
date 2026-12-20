@@ -30,7 +30,7 @@ import Dict
 import Expect
 import Game.Gamepad as Gamepad
 import Game.MoveMode exposing (StepSize(..))
-import Game.Quality exposing (QualityTier(..))
+import Game.Quality exposing (QualityMode(..), QualityTier(..))
 import Html exposing (Html)
 import Html.Attributes as Attr
 import I18n exposing (Language(..))
@@ -76,7 +76,9 @@ baseFlags =
     , supportsPointerEvents = True
     , baseUrl = "https://kaupunki.palikkaharrastajat.fi/"
     , coarsePointer = False
+    , qualityMode = "auto"
     , qualityTier = "high"
+    , devicePixelRatio = 1.0
     , safeMode = False
     }
 
@@ -96,6 +98,7 @@ dummyMenuActions =
     { onSetLanguage = \_ -> ()
     , onToggleFullscreen = ()
     , onToggleMute = ()
+    , onCycleQualityMode = ()
     , onContinueSaved = ()
     , onCityNameChanged = \_ -> ()
     , onSelectGridSize = \_ -> ()
@@ -192,7 +195,9 @@ menuViewDataOf xbox focus withSaved =
     , time = 1.0
     , timeZone = Time.utc
     , quality = High
+    , qualityMode = Auto
     , renderScale = 1.0
+    , devicePixelRatio = 1.0
     , viewportWidth = 1280
     , viewportHeight = 800
     , newCityName = "Kaupunki"
@@ -248,6 +253,7 @@ cityViewHtmlOf xbox showTemplates tmplCursor modal mCursor =
         , height = 800
         , quality = High
         , renderScale = 1.0
+        , devicePixelRatio = 1.0
         , xboxConnected = xbox
         , templateCursor = tmplCursor
         , modalCursor = mCursor
@@ -315,6 +321,33 @@ suite =
                         , \_ -> Expect.notEqual padOn.menuFocus movedDown.menuFocus
                         , \_ -> Expect.equal CityPage started.viewMode
                         , \_ -> Expect.greaterThan 0.05 (abs (orbited.menuCamera.azimuth - padOn.menuCamera.azimuth))
+                        ]
+                        ()
+            , test "CycleQualityMode unlocks Fixed High on touch devices and ignores step-down while fixed" <|
+                \_ ->
+                    let
+                        touchInit : Model
+                        touchInit =
+                            Tuple.first (Main.init { baseFlags | coarsePointer = True, qualityTier = "high", qualityMode = "auto" })
+
+                        fixedHigh : Model
+                        fixedHigh =
+                            Tuple.first (Main.update CycleQualityMode touchInit)
+
+                        afterStepDown : Model
+                        afterStepDown =
+                            Tuple.first (Main.update (QualityStepDown "memory") fixedHigh)
+
+                        afterSlowFrames : Model
+                        afterSlowFrames =
+                            List.foldl (\_ m -> Tuple.first (Main.update (AnimationTick 95.0) m)) { fixedHigh | settleSeconds = 0, partsPending = False } (List.range 1 10)
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal Auto touchInit.qualityMode
+                        , \_ -> Expect.equal (Fixed High) fixedHigh.qualityMode
+                        , \_ -> Expect.equal (Fixed High) afterStepDown.qualityMode
+                        , \_ -> Expect.equal 0 afterSlowFrames.frameMonitor.hitches
+                        , \_ -> Expect.equal 1.0 afterSlowFrames.frameGuard.scale
                         ]
                         ()
             ]

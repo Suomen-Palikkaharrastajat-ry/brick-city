@@ -25,6 +25,7 @@ module City.I18n exposing
     , claimHostButton
     , clearConfirmHint
     , collabMenuSubtitle
+    , configHeading
     , connectedLabel
     , connectingLabel
     , continueGameButton
@@ -46,6 +47,7 @@ module City.I18n exposing
     , fitViewLabel
     , formatTimestamp
     , fromFlag
+    , fullscreenLabel
     , gridDimensionsHint
     , gridSizeLabel
     , heightMeterLabel
@@ -80,6 +82,12 @@ module City.I18n exposing
     , previewNewLabel
     , previewSavedLabel
     , qrInviteHint
+    , qualityAutoLabel
+    , qualityBalancedLabel
+    , qualityHighLabel
+    , qualityLowLabel
+    , qualityModeLabel
+    , qualityStatusLabel
     , quickTemplatesLabel
     , roomCopiedToast
     , roomHeading
@@ -91,6 +99,8 @@ module City.I18n exposing
     , savedLocallyLabel
     , searchPartsPlaceholder
     , selectLotHint
+    , soundOffLabel
+    , soundOnLabel
     , startBuildingButton
     , starterLayoutLabel
     , statBuildings
@@ -1120,3 +1130,82 @@ collabMenuSubtitle lang =
 qrInviteHint : Language -> String
 qrInviteHint lang =
     tr lang "Scan QR code or share invite link" "Skannaa QR-koodi tai jaa kutsulinkki"
+
+
+{-| Heading of the Main Menu Settings card.
+-}
+configHeading : Language -> String
+configHeading lang =
+    tr lang "Settings" "Asetukset"
+
+
+{-| Label for the graphics quality cycling control.
+-}
+qualityModeLabel : Language -> String
+qualityModeLabel lang =
+    tr lang "Graphics" "Grafiikka"
+
+
+{-| Label for automatic adaptive graphics quality.
+-}
+qualityAutoLabel : Language -> String
+qualityAutoLabel lang =
+    tr lang "Auto" "Automaattinen"
+
+
+{-| Label for the High graphics quality tier.
+-}
+qualityHighLabel : Language -> String
+qualityHighLabel lang =
+    tr lang "High" "Korkea"
+
+
+{-| Label for the Balanced graphics quality tier.
+-}
+qualityBalancedLabel : Language -> String
+qualityBalancedLabel lang =
+    tr lang "Balanced" "Tasapainoinen"
+
+
+{-| Label for the Low graphics quality tier.
+-}
+qualityLowLabel : Language -> String
+qualityLowLabel lang =
+    tr lang "Low" "Kevyt"
+
+
+{-| Combined status text for the active graphics quality mode (plus the active
+tier in parentheses when `auto` is selected).
+-}
+qualityStatusLabel : Language -> String -> String -> String
+qualityStatusLabel lang modeLabel activeTierLabel =
+    if modeLabel == qualityAutoLabel lang then
+        qualityModeLabel lang ++ ": " ++ modeLabel ++ " (" ++ activeTierLabel ++ ")"
+
+    else
+        qualityModeLabel lang ++ ": " ++ modeLabel
+
+
+{-| Short sound-on status text.
+-}
+soundOnLabel : Language -> String
+soundOnLabel lang =
+    tr lang "Sound on" "Äänet päällä"
+
+
+{-| Short sound-off status text.
+-}
+soundOffLabel : Language -> String
+soundOffLabel lang =
+    tr lang "Sound off" "Äänet pois"
+
+
+{-| Label for the fullscreen toggle button.
+-}
+fullscreenLabel : Language -> Bool -> String
+fullscreenLabel lang active =
+    if active then
+        tr lang "Exit fullscreen" "Poistu koko näytöstä"
+
+    else
+        tr lang "Fullscreen" "Koko näyttö"

@@ -14,7 +14,12 @@ import { initWebglRecovery, SELF_RECOVERY_ATTRIBUTE } from './vendor/packages/br
 import { initCrashGuard } from './vendor/packages/brick-frame-game/runtime/crash-guard.js'
 import { createNotice } from './vendor/packages/brick-frame-game/runtime/notice.js'
 import { installBufferCache } from './vendor/packages/brick-frame-viewport/runtime/webgl-buffer-cache.js'
-import { detectInitialQuality, initQualityMonitor } from './vendor/packages/brick-frame-game/runtime/quality-monitor.js'
+import {
+  clearLegacyQualityTier,
+  detectInitialQuality,
+  initQualityMonitor,
+  readQualityMode,
+} from './vendor/packages/brick-frame-game/runtime/quality-monitor.js'
 import { createAudioEngine } from './audio.js'
 import {
   createCitySyncManager,
@@ -50,10 +55,14 @@ const safeMode = crashGuard.safeMode
 const notice = createNotice()
 const english = () => readLanguage().startsWith('en')
 
-// Adaptive graphics quality (`Game.Quality`): the saved tier, or one guessed
-// from the device; Elm gets it as a flag and steps it down under pressure.
-const QUALITY_STORAGE_KEY = 'palikkakehys.city.qualityTier'
-const initialQuality = detectInitialQuality({ storageKey: QUALITY_STORAGE_KEY, safeMode })
+// Adaptive graphics quality (`Game.Quality`): saved user preference (`auto`
+// or fixed tier), or hardware heuristics in `auto`. Remove the legacy
+// auto-persisted tier key so players previously stuck at `low` start fresh.
+const QUALITY_MODE_STORAGE_KEY = 'palikkakehys.city.qualityMode'
+clearLegacyQualityTier({ storageKey: 'palikkakehys.city.qualityTier' })
+const initialQualityMode = readQualityMode({ storageKey: QUALITY_MODE_STORAGE_KEY })
+const initialQuality = detectInitialQuality({ modeStorageKey: QUALITY_MODE_STORAGE_KEY, safeMode })
+const devicePixelRatio = Math.min(2, Math.max(1, window.devicePixelRatio || 1))
 
 const initialHash = window.location.hash ?? ''
 const initialRoomId = parseCityRoomFromHash(initialHash)
@@ -81,7 +90,9 @@ const runtime = initBricksRuntime({
   loadModelInJs: false,
   extraFlags: {
     coarsePointer,
+    qualityMode: initialQualityMode,
     qualityTier: initialQuality,
+    devicePixelRatio,
     safeMode,
     language: readLanguage(),
     savedAudioMuted,
@@ -109,14 +120,16 @@ setupGamepad(ports, {
   audioEngine,
 })
 
-// Persists the tier Elm steps down to and polls heap pressure. City keeps up
+// Persists explicit user quality mode changes (`setQualityMode`), keeps
+// automatic step-downs session-only, and polls heap pressure. City keeps up
 // to ~96 compiled lots of three meshes each in the buffer cache, so the cache's
 // mesh count (`bufferCache`) would trip the phone threshold on its own; only
 // the JS heap counts here. The city has no low-memory audio mode, so
 // `onLowMemory` is left at its no-op default.
 initQualityMonitor(ports, {
-  storageKey: QUALITY_STORAGE_KEY,
+  modeStorageKey: QUALITY_MODE_STORAGE_KEY,
   safeMode,
+  initialMode: initialQualityMode,
   initialTier: initialQuality,
   bufferCache: null,
 })

@@ -13,7 +13,7 @@ import City.Templates as Templates exposing (CityPreset(..))
 import City.Types exposing (CityGrid, CityRoom, RoomConnection(..), RoomRole(..))
 import Dict
 import Expect
-import Game.Quality exposing (QualityTier(..))
+import Game.Quality exposing (QualityMode(..), QualityTier(..))
 import Html exposing (Html)
 import Html.Attributes as Attr
 import I18n exposing (Language(..))
@@ -55,6 +55,7 @@ testActions =
     { onSetLanguage = SetLanguageMsg
     , onToggleFullscreen = ToggleMuteMsg
     , onToggleMute = ToggleMuteMsg
+    , onCycleQualityMode = NoOp
     , onContinueSaved = ContinueSavedMsg
     , onCityNameChanged = CityNameChangedMsg
     , onSelectGridSize = SelectGridSizeMsg
@@ -124,7 +125,9 @@ baseViewData =
     , time = 10.0
     , timeZone = Time.utc
     , quality = High
+    , qualityMode = Auto
     , renderScale = 1.0
+    , devicePixelRatio = 1.0
     , viewportWidth = 1280
     , viewportHeight = 800
     , newCityName = "Testikaupunki"
@@ -454,6 +457,30 @@ suite =
                                 q
                                     |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "start-building-button") ]
                                     |> Query.has [ Selector.text "Aloita rakentaminen" ]
+                            ]
+            , test "renders Settings card with Graphics Quality toggle, audio, fullscreen, and status row" <|
+                \_ ->
+                    MainMenu.view baseViewData testActions
+                        |> Query.fromHtml
+                        |> Expect.all
+                            [ \q ->
+                                q
+                                    |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "config-section") ]
+                                    |> Query.has [ Selector.text "Asetukset" ]
+                            , \q ->
+                                q
+                                    |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "quality-mode-toggle") ]
+                                    |> Query.has [ Selector.text "AUTO" ]
+                            , \q ->
+                                q
+                                    |> Query.has [ Selector.attribute (Attr.attribute "data-testid" "settings-audio-toggle") ]
+                            , \q ->
+                                q
+                                    |> Query.has [ Selector.attribute (Attr.attribute "data-testid" "settings-fullscreen-toggle") ]
+                            , \q ->
+                                q
+                                    |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "config-status-row") ]
+                                    |> Query.has [ Selector.text "Grafiikka: Automaattinen (Korkea)" ]
                             ]
             , test "renders collaborative section in solo mode with builder name, host, room code, and join button" <|
                 \_ ->
