@@ -8,6 +8,7 @@ module Pages.Build exposing
     , handleGamepad
     , init
     , resize
+    , setBudget
     , setLanguage
     , setXboxConnected
     , subscriptions
@@ -108,6 +109,7 @@ type alias Model =
     , recentParts : List String
     , tidyFixes : List Health.Fix
     , originalDocument : Document
+    , budget : Maybe Int
     , measuredBounds : Bounds.DocumentBounds
     , hasBoundsViolation : Bool
     , xboxConnected : Bool
@@ -242,6 +244,7 @@ init config coord initial =
             , recentParts = initialRecentParts
             , tidyFixes = computeTidyFixes fittedStudio
             , originalDocument = initial.document
+            , budget = Nothing
             , measuredBounds = initialMeasure.measuredBounds
             , hasBoundsViolation = initialMeasure.hasBoundsViolation
             , xboxConnected = False
@@ -691,8 +694,11 @@ updateModel msg model =
                 doc =
                     Core.getDocument model.studio
             in
-            case Bounds.validateDocument doc of
-                Ok { heightPlates, partCount } ->
+            case ( Bounds.validateDocument doc, overBudget model ) of
+                ( Ok _, Just missing ) ->
+                    ( { model | notice = Just (T.simOverBudgetNotice model.language missing) }, sfx "error", Stay )
+
+                ( Ok { heightPlates, partCount }, Nothing ) ->
                     ( model
                     , sfx "save"
                     , Saved
@@ -711,10 +717,10 @@ updateModel msg model =
                         }
                     )
 
-                Err (issue :: _) ->
+                ( Err (issue :: _), _ ) ->
                     ( { model | notice = Just (T.boundsIssueText model.language issue) }, sfx "error", Stay )
 
-                Err [] ->
+                ( Err [], _ ) ->
                     ( model, Cmd.none, Stay )
 
         Cancel ->
@@ -1219,6 +1225,37 @@ topBar model heightPlates hasViolations =
                 , Attr.class "touch-target hidden sm:inline-flex items-center h-10 px-3 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 text-[11px] font-bold text-slate-200 cursor-pointer shadow-lg hover:border-white/30 shrink-0"
                 ]
                 [ text (lotTypeName lang model.elementCategory) ]
+            , case model.budget of
+                Just funds ->
+                    let
+                        after =
+                            funds - editCost model
+
+                        label =
+                            T.simBudgetAfterLabel lang after
+                    in
+                    button
+                        [ Attr.type_ "button"
+                        , onClick (SelectTab LimitsTab)
+                        , Attr.attribute "data-testid" "editor-budget-pill"
+                        , Attr.title label
+                        , Attr.attribute "aria-label" label
+                        , Attr.class
+                            ("touch-target inline-flex items-center gap-1.5 h-10 px-3 rounded-full bg-slate-900/80 backdrop-blur-md border text-xs font-mono font-bold tabular-nums cursor-pointer shadow-lg shrink-0 "
+                                ++ (if after < 0 then
+                                        "border-rose-400/70 text-rose-200"
+
+                                    else
+                                        "border-white/15 text-brand-yellow"
+                                   )
+                            )
+                        ]
+                        [ FeatherIcons.disc |> FeatherIcons.withSize 13 |> FeatherIcons.toHtml []
+                        , text (String.fromInt after)
+                        ]
+
+                Nothing ->
+                    text ""
             ]
         , div [ Attr.class "pointer-events-auto flex items-center gap-1.5 ml-auto" ]
             [ button
@@ -2120,6 +2157,28 @@ viewBrickValue model doc =
           else
             p [ Attr.class "text-[11px] font-mono text-slate-300", Attr.attribute "data-testid" "brick-value-change" ]
                 [ text (T.rebuildChangeLabel lang change.net) ]
+        , case model.budget of
+            Just funds ->
+                let
+                    after =
+                        funds - change.net
+                in
+                p
+                    [ Attr.class
+                        ("text-[11px] font-mono font-bold "
+                            ++ (if after < 0 then
+                                    "text-rose-300"
+
+                                else
+                                    "text-emerald-300"
+                               )
+                        )
+                    , Attr.attribute "data-testid" "budget-after"
+                    ]
+                    [ text (T.simBudgetHeading lang ++ " " ++ T.nupit lang funds ++ " • " ++ T.simBudgetAfterLabel lang after) ]
+
+            Nothing ->
+                text ""
         , p [ Attr.class "text-[11px] text-slate-400 leading-snug" ] [ text (T.brickValueHint lang) ]
         ]
 
@@ -2129,6 +2188,25 @@ viewBrickValue model doc =
 lotTypeChoices : List ElementCategory
 lotTypeChoices =
     [ Residential, Commercial, Industrial, Road, Park, Waterfront, Civic, Custom ]
+
+
+{-| How much the city is short for saving, in a Sim city.
+-}
+overBudget : Model -> Maybe Int
+overBudget model =
+    model.budget
+        |> Maybe.andThen
+            (\funds ->
+                let
+                    cost =
+                        editCost model
+                in
+                if cost > 0 && cost > funds then
+                    Just (cost - funds)
+
+                else
+                    Nothing
+            )
 
 
 lotTypeName : Language -> ElementCategory -> String
@@ -2233,6 +2311,21 @@ enabledIf ok msg =
 px : Int -> String
 px n =
     String.fromInt n ++ "px"
+
+
+{-| Money the city has for this edit: `Just` in a Sim city, where saving is
+refused when the edit costs more; `Nothing` in free build.
+-}
+setBudget : Maybe Int -> Model -> Model
+setBudget budget model =
+    { model | budget = budget }
+
+
+{-| Net cost of saving the current edit, compared to the lot as opened.
+-}
+editCost : Model -> Int
+editCost model =
+    (Economy.rebuildCost model.originalDocument (Core.getDocument model.studio)).net
 
 
 {-| Record whether an Xbox controller is connected so the UI can replace icons

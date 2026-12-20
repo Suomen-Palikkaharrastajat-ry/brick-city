@@ -17,7 +17,7 @@ import City.Bounds as Bounds
 import City.Mesh as Mesh exposing (CachedPart, LotMesh, MeshCache)
 import City.Render as Render
 import City.Templates as Templates
-import City.Types exposing (CityGrid, ElementCategory(..), LotCoord, LotElement, hashLdrawText)
+import City.Types exposing (CityGrid, ElementCategory(..), GameMode(..), LotCoord, LotElement, hashLdrawText)
 import Dict
 import Expect exposing (Expectation)
 import Game.Quality exposing (QualityTier(..))
@@ -178,6 +178,7 @@ contentAddressedDeduplicationTests =
                                 , ( ( 1, 1 ), lotA4 )
                                 ]
                         , version = 1
+                        , mode = Sandbox
                         }
 
                     res =
@@ -211,6 +212,7 @@ contentAddressedDeduplicationTests =
                         , rows = 4
                         , lots = Dict.singleton ( 0, 0 ) roadLot
                         , version = 1
+                        , mode = Sandbox
                         }
 
                     res1 =
@@ -275,6 +277,7 @@ dualLodTriangleSavingsTests =
                         , rows = 4
                         , lots = Dict.singleton ( 0, 0 ) lot
                         , version = 1
+                        , mode = Sandbox
                         }
 
                     res =
@@ -307,6 +310,7 @@ dualLodTriangleSavingsTests =
                         , rows = 4
                         , lots = Dict.singleton ( 0, 0 ) flatLot
                         , version = 1
+                        , mode = Sandbox
                         }
 
                     res =
@@ -620,6 +624,7 @@ bfcCertificationTests =
                         , rows = 4
                         , lots = Dict.singleton ( 0, 0 ) lot
                         , version = 1
+                        , mode = Sandbox
                         }
 
                     res =
@@ -663,6 +668,7 @@ bfcCertificationTests =
                         , rows = 4
                         , lots = Dict.singleton ( 0, 0 ) badLot
                         , version = 1
+                        , mode = Sandbox
                         }
 
                     res =

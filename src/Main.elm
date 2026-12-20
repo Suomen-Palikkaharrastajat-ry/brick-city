@@ -29,9 +29,10 @@ import City.Ingest as Ingest
 import City.Mesh as Mesh exposing (MeshCache)
 import City.Persistence as Persistence exposing (RoomUpdate(..))
 import City.Render as Render
+import City.Sim as Sim
 import City.Stats as Stats
 import City.Templates as Templates exposing (CityPreset(..), Template)
-import City.Types exposing (CityGrid, CityRoom, LotCoord, LotElement, RoomConnection(..), RoomRole(..), ViewMode(..), hashLdrawText)
+import City.Types exposing (CityGrid, CityRoom, GameMode(..), LotCoord, LotElement, RoomConnection(..), RoomRole(..), SimSpeed, ViewMode(..), hashLdrawText)
 import Dict exposing (Dict)
 import EmbeddedParts
 import Game.FrameGuard as FrameGuard exposing (FrameGuard)
@@ -151,6 +152,8 @@ type alias Model =
     , frameMonitor : Quality.FrameMonitor
     , settleSeconds : Float
     , partsPending : Bool
+    , menuSimMode : Bool
+    , simCarry : Float
     }
 
 
@@ -175,6 +178,8 @@ type Msg
     | MenuCanvasWheel Float
     | ContinueSavedCity
     | StartNewCity
+    | MenuSetSimMode Bool
+    | SetSimSpeed SimSpeed
     | ReturnToMainMenu
     | MenuHostRoom
     | EnterRoomCity
@@ -422,6 +427,8 @@ init flags =
             , frameMonitor = Quality.initMonitor
             , settleSeconds = 0
             , partsPending = False
+            , menuSimMode = False
+            , simCarry = 0
             }
 
         initialQuality =
@@ -624,13 +631,98 @@ update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     let
         ( next, cmd ) =
-            updatePage msg model
+            case simGuard msg model of
+                Just refused ->
+                    refused
+
+                Nothing ->
+                    updatePage msg model
     in
     if next.viewMode /= model.viewMode then
         ( startSettle next, cmd )
 
     else
         ( next, cmd )
+
+
+{-| Refuse actions a Sim city doesn't allow yet: resizing the grid (it grows
+with milestones in a later phase) and shared rooms (solo first).
+-}
+simGuard : Msg -> Model -> Maybe ( Model, Cmd Msg )
+simGuard msg model =
+    let
+        refuse text =
+            Just ( { model | openModal = NoModal, toast = Just ( text model.language, 5.0 ) }, sfxCmd "error" )
+    in
+    case msg of
+        ResizeGrid size ->
+            if Sim.isSim model.city && Bounds.clampGridSize size /= model.city.cols then
+                refuse CityI18n.simNoResizeNotice
+
+            else
+                Nothing
+
+        HostRoom ->
+            if Sim.isSim model.city then
+                refuse CityI18n.simNoRoomsNotice
+
+            else
+                Nothing
+
+        MenuHostRoom ->
+            if Sim.isSim (displayedMenuCity model) then
+                refuse CityI18n.simNoRoomsNotice
+
+            else
+                Nothing
+
+        MenuPickGridSize size ->
+            if model.menuSimMode && Bounds.clampGridSize size /= Sim.config.simGridSize then
+                Just ( model, Cmd.none )
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+{-| Run a Sim city's clock while its city view is in front: not in the
+editor, the menu or an open dialog. Saves the city every few months.
+-}
+tickSim : Float -> Model -> ( Model, Cmd Msg )
+tickSim dt model =
+    case model.city.mode of
+        Sim state ->
+            if model.viewMode == CityPage && model.openModal == NoModal then
+                let
+                    ran =
+                        Sim.runClock dt model.simCarry model.city state
+
+                    oldCity =
+                        model.city
+
+                    ticked =
+                        { model | simCarry = ran.carry, city = { oldCity | mode = Sim ran.state } }
+                in
+                if ran.months > 0 && modBy 3 ran.state.month < ran.months then
+                    persistLocalCity ticked
+
+                else
+                    ( ticked, Cmd.none )
+
+            else
+                ( model, Cmd.none )
+
+        Sandbox ->
+            ( model, Cmd.none )
+
+
+{-| Money left for building, if the city is a Sim city.
+-}
+simBudget : Model -> Maybe Int
+simBudget model =
+    Sim.simState model.city |> Maybe.map .funds
 
 
 updatePage : Msg -> Model -> ( Model, Cmd Msg )
@@ -819,16 +911,20 @@ updatePage msg model =
 
                 ( qualityModel, qualityCmd ) =
                     recordCanvasFrame dtMs model
+
+                ( simModel, simCmd ) =
+                    tickSim dt
+                        { qualityModel
+                            | time = model.time + dt
+                            , toast = nextToast
+                            , shareCopiedTimer = nextCopiedTimer
+                            , camera = nextCam
+                            , menuCamera = nextMenuCam
+                            , builder = nextBuilder
+                        }
             in
-            ( { qualityModel
-                | time = model.time + dt
-                , toast = nextToast
-                , shareCopiedTimer = nextCopiedTimer
-                , camera = nextCam
-                , menuCamera = nextMenuCam
-                , builder = nextBuilder
-              }
-            , Cmd.batch [ qualityCmd, builderCmd ]
+            ( simModel
+            , Cmd.batch [ qualityCmd, builderCmd, simCmd ]
             )
 
         QualityLoaded raw ->
@@ -943,6 +1039,32 @@ updatePage msg model =
             , Cmd.none
             )
 
+        MenuSetSimMode on ->
+            let
+                switched =
+                    { model | menuSimMode = on }
+            in
+            if on then
+                update (MenuPickGridSize Sim.config.simGridSize) switched
+
+            else
+                ( switched, sfxCmd "rotate" )
+
+        SetSimSpeed speed ->
+            case model.city.mode of
+                Sim state ->
+                    let
+                        oldCity =
+                            model.city
+
+                        ( persisted, saveCmd ) =
+                            persistLocalCity { model | city = { oldCity | mode = Sim { state | speed = speed } } }
+                    in
+                    ( persisted, Cmd.batch [ saveCmd, sfxCmd "rotate" ] )
+
+                Sandbox ->
+                    ( model, Cmd.none )
+
         MenuPickGridSize size ->
             let
                 clamped =
@@ -1049,7 +1171,12 @@ updatePage msg model =
         StartNewCity ->
             let
                 newCity =
-                    Templates.cityFromPreset model.language model.menuPreset model.menuCityName model.menuGridSize
+                    if model.menuSimMode then
+                        Templates.cityFromPreset model.language model.menuPreset model.menuCityName Sim.config.simGridSize
+                            |> (\c -> { c | mode = Sim Sim.newState })
+
+                    else
+                        Templates.cityFromPreset model.language model.menuPreset model.menuCityName model.menuGridSize
 
                 leaveCmd =
                     if model.room.role /= LocalSolo then
@@ -1652,8 +1779,12 @@ updatePage msg model =
 
         RemoteSnapshotReceived raw ->
             case Decode.decodeValue Persistence.decodeCityValue raw of
-                Ok nextCity ->
+                Ok remoteCity ->
                     let
+                        -- Shared rooms are free build only (solo-first Sim mode).
+                        nextCity =
+                            { remoteCity | mode = Sandbox }
+
                         nextViewMode =
                             if model.viewMode == MainMenuPage && model.room.role == RoomGuest then
                                 CityPage
@@ -2476,13 +2607,38 @@ openEditorForLot coord model =
                 coord
                 initial
     in
-    ( { model | viewMode = LotEditorPage, builder = Just (Build.setXboxConnected (Gamepad.isConnected model.gamepad) buildModel) }
+    ( { model | viewMode = LotEditorPage, builder = Just (buildModel |> Build.setXboxConnected (Gamepad.isConnected model.gamepad) |> Build.setBudget (simBudget model)) }
     , Cmd.batch [ Cmd.map BuildMsg buildCmd, Ports.sendLotFocus (Persistence.encodeLotFocus (Just coord)) ]
     )
 
 
 applyLocalLotChange : LotCoord -> Maybe LotElement -> Model -> String -> ( Model, Cmd Msg )
 applyLocalLotChange coord maybeEl model sfxName =
+    case model.city.mode of
+        Sim state ->
+            let
+                cost =
+                    Sim.lotChangeCost (Dict.get ( coord.row, coord.col ) model.city.lots) maybeEl
+            in
+            case Sim.tryCharge cost state of
+                Sim.Charged charged ->
+                    let
+                        oldCity =
+                            model.city
+                    in
+                    commitLotChange coord maybeEl { model | city = { oldCity | mode = Sim charged } } sfxName
+
+                Sim.CannotAfford need ->
+                    ( { model | toast = Just ( CityI18n.simCannotAffordNotice model.language need.cost need.funds, 4.0 ) }
+                    , sfxCmd "error"
+                    )
+
+        Sandbox ->
+            commitLotChange coord maybeEl model sfxName
+
+
+commitLotChange : LotCoord -> Maybe LotElement -> Model -> String -> ( Model, Cmd Msg )
+commitLotChange coord maybeEl model sfxName =
     let
         oldCity =
             model.city
@@ -2611,6 +2767,7 @@ view model =
                 , newCityName = model.menuCityName
                 , gridSize = model.menuGridSize
                 , preset = model.menuPreset
+                , simMode = model.menuSimMode
                 , room = model.room
                 , roomCodeInput = model.roomCodeInput
                 , builderName = model.room.myName
@@ -2627,6 +2784,7 @@ view model =
                 , onContinueSaved = ContinueSavedCity
                 , onCityNameChanged = MenuCityNameChanged
                 , onSelectGridSize = MenuPickGridSize
+                , onSetSimMode = MenuSetSimMode
                 , onSelectPreset = MenuPickPreset
                 , onSetPreviewSource = MenuSetPreviewSource
                 , onStartNewCity = StartNewCity
@@ -2711,6 +2869,7 @@ view model =
                     , onToggleLanguage = ToggleLanguage
                     , onToggleMute = ToggleMute
                     , onNoOp = CityViewNoOp
+                    , onSetSimSpeed = SetSimSpeed
                     }
                 }
 

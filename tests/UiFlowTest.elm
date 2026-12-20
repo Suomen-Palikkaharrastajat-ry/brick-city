@@ -126,6 +126,7 @@ mockActions =
     , onToggleLanguage = NoOp
     , onToggleMute = NoOp
     , onNoOp = NoOp
+    , onSetSimSpeed = \_ -> NoOp
     }
 
 

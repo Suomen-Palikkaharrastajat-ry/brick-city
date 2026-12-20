@@ -104,6 +104,7 @@ type alias MainMenuViewData =
     , newCityName : String
     , gridSize : Int
     , preset : CityPreset
+    , simMode : Bool
     , room : CityRoom
     , roomCodeInput : String
     , builderName : String
@@ -125,6 +126,7 @@ type alias MainMenuActions msg =
     , onContinueSaved : msg
     , onCityNameChanged : String -> msg
     , onSelectGridSize : Int -> msg
+    , onSetSimMode : Bool -> msg
     , onSelectPreset : CityPreset -> msg
     , onSetPreviewSource : PreviewSource -> msg
     , onStartNewCity : msg
@@ -685,18 +687,26 @@ viewNewCityPanelParts data actions =
                         (T.cityNameSuggestions lang)
                     )
                 ]
+            , viewGameModePicker lang data.simMode actions.onSetSimMode
             , div [ Attr.class "flex flex-col gap-1.5" ]
                 [ div [ Attr.class "flex items-center justify-between gap-2" ]
                     [ span [ Attr.class "text-xs font-bold uppercase tracking-wider text-slate-300" ]
                         [ text (T.gridSizeLabel lang) ]
                     , span [ Attr.class "text-[11px] font-mono text-sky-300" ]
-                        [ text (T.gridDimensionsHint lang gridSize) ]
+                        [ text
+                            (if data.simMode then
+                                T.simGridLockedHint lang
+
+                             else
+                                T.gridDimensionsHint lang gridSize
+                            )
+                        ]
                     ]
                 , div
                     ([ Attr.class "grid grid-cols-4 gap-2 rounded-xl" ]
                         ++ focusAttrs (isFocused data FocusGridSize)
                     )
-                    (List.map (viewGridSizeButton gridSize actions.onSelectGridSize) [ 4, 5, 6, 8 ])
+                    (List.map (viewGridSizeButton data.simMode gridSize actions.onSelectGridSize) [ 4, 5, 6, 8 ])
                 ]
             , div [ Attr.class "flex flex-col gap-1.5" ]
                 [ span [ Attr.class "text-xs font-bold uppercase tracking-wider text-slate-300" ]
@@ -722,8 +732,54 @@ viewNewCityPanelParts data actions =
         ]
 
 
-viewGridSizeButton : Int -> (Int -> msg) -> Int -> Html msg
-viewGridSizeButton selectedSize onSelect size =
+viewGameModePicker : Language -> Bool -> (Bool -> msg) -> Html msg
+viewGameModePicker lang simMode onSet =
+    let
+        option isSim icon title hint =
+            let
+                active =
+                    simMode == isSim
+            in
+            button
+                [ Attr.type_ "button"
+                , onClick (onSet isSim)
+                , Attr.attribute "aria-pressed" (boolStr active)
+                , Attr.attribute "data-testid"
+                    (if isSim then
+                        "menu-mode-sim"
+
+                     else
+                        "menu-mode-sandbox"
+                    )
+                , Attr.class
+                    ("flex flex-col items-start gap-0.5 p-2.5 rounded-xl border text-left cursor-pointer focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:outline-none transition-all "
+                        ++ (if active then
+                                "bg-brand-yellow/15 border-brand-yellow text-white"
+
+                            else
+                                "bg-slate-900/75 border-white/15 text-slate-200 hover:border-white/35"
+                           )
+                    )
+                ]
+                [ span [ Attr.class "inline-flex items-center gap-1.5 text-sm font-extrabold" ]
+                    [ span [ Attr.class "text-brand-yellow" ] [ icon |> FeatherIcons.withSize 14 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
+                    , text title
+                    ]
+                , span [ Attr.class "text-[11px] text-slate-300 leading-snug" ] [ text hint ]
+                ]
+    in
+    div [ Attr.class "flex flex-col gap-1.5" ]
+        [ span [ Attr.class "text-xs font-bold uppercase tracking-wider text-slate-300" ]
+            [ text (T.gameModeLabel lang) ]
+        , div [ Attr.class "grid grid-cols-2 gap-2" ]
+            [ option False FeatherIcons.box (T.gameModeSandbox lang) (T.gameModeSandboxHint lang)
+            , option True FeatherIcons.disc (T.gameModeSim lang) (T.gameModeSimHint lang)
+            ]
+        ]
+
+
+viewGridSizeButton : Bool -> Int -> (Int -> msg) -> Int -> Html msg
+viewGridSizeButton locked selectedSize onSelect size =
     let
         active =
             selectedSize == size
@@ -731,10 +787,11 @@ viewGridSizeButton selectedSize onSelect size =
     button
         [ Attr.type_ "button"
         , onClick (onSelect size)
+        , Attr.disabled (locked && not active)
         , Attr.attribute "aria-pressed" (boolStr active)
         , Attr.attribute "data-testid" ("menu-grid-size-" ++ String.fromInt size)
         , Attr.class
-            ("min-h-[42px] rounded-xl font-mono text-sm font-extrabold border cursor-pointer focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:outline-none transition-all "
+            ("min-h-[42px] rounded-xl font-mono text-sm font-extrabold border cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:outline-none transition-all "
                 ++ (if active then
                         "bg-brand-yellow border-brand-yellow text-brand shadow-md"
 

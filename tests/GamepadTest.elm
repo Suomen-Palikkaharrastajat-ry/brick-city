@@ -99,6 +99,7 @@ dummyMenuActions =
     , onContinueSaved = ()
     , onCityNameChanged = \_ -> ()
     , onSelectGridSize = \_ -> ()
+    , onSetSimMode = \_ -> ()
     , onSelectPreset = \_ -> ()
     , onSetPreviewSource = \_ -> ()
     , onStartNewCity = ()
@@ -157,6 +158,7 @@ dummyCityActions =
     , onToggleLanguage = ()
     , onToggleMute = ()
     , onNoOp = ()
+    , onSetSimSpeed = \_ -> ()
     }
 
 
@@ -197,6 +199,7 @@ menuViewDataOf xbox focus withSaved =
     , viewportHeight = 800
     , newCityName = "Kaupunki"
     , gridSize = 4
+    , simMode = False
     , preset = GridMetropolis
     , room = solo
     , roomCodeInput = ""

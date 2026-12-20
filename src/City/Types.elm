@@ -4,12 +4,15 @@ module City.Types exposing
     , CityRoom
     , CityStats
     , ElementCategory(..)
+    , GameMode(..)
     , LotCoord
     , LotElement
     , LotState(..)
     , PeerPresence
     , RoomConnection(..)
     , RoomRole(..)
+    , SimSpeed(..)
+    , SimState
     , ViewMode(..)
     , categoryFromString
     , categoryToString
@@ -180,6 +183,40 @@ type alias CityGrid =
     , rows : Int
     , lots : Dict ( Int, Int ) LotElement
     , version : Int
+    , mode : GameMode
+    }
+
+
+{-| How a city is played: free building (`Sandbox`) or the Sim mode economy
+game, which carries its own state. See `docs/sim-mode-plan.md`.
+-}
+type GameMode
+    = Sandbox
+    | Sim SimState
+
+
+{-| Clock speed of a Sim city.
+-}
+type SimSpeed
+    = Paused
+    | Normal
+    | Fast
+    | Fastest
+
+
+{-| Saved state of a Sim city.
+
+  - `funds`: money in nupit (studs); may go below zero later, with upkeep
+  - `month`: months since the city was founded (0 = January of year 1)
+  - `speed`: clock speed, kept so a reloaded city resumes as it was
+  - `history`: funds at the end of each month, newest first, capped
+
+-}
+type alias SimState =
+    { funds : Int
+    , month : Int
+    , speed : SimSpeed
+    , history : List Int
     }
 
 

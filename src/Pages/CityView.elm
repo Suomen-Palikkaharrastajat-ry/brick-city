@@ -26,8 +26,9 @@ import City.Economy as Economy
 import City.I18n as T
 import City.Mesh exposing (MeshCache)
 import City.Render as Render
+import City.Sim as Sim
 import City.Templates as Templates exposing (Template)
-import City.Types exposing (CityGrid, CityRoom, CityStats, ElementCategory(..), LotCoord, LotElement, RoomConnection(..), RoomRole(..))
+import City.Types exposing (CityGrid, CityRoom, CityStats, ElementCategory(..), GameMode(..), LotCoord, LotElement, RoomConnection(..), RoomRole(..), SimSpeed(..), SimState)
 import DesignTokens.Colors as Brand
 import Dict
 import FeatherIcons
@@ -104,6 +105,7 @@ type alias Actions msg =
     , onToggleLanguage : msg
     , onToggleMute : msg
     , onNoOp : msg
+    , onSetSimSpeed : SimSpeed -> msg
     }
 
 
@@ -173,6 +175,12 @@ viewCity cfg =
             , onWheel = cfg.actions.onWheel
             }
         , topHud cfg.city.cityName cfg.room cfg.stats cfg.audioMuted cfg.language cfg.xboxConnected cfg.actions
+        , case cfg.city.mode of
+            Sim state ->
+                simHud cfg.language state cfg.actions
+
+            Sandbox ->
+                text ""
         , Lazy.lazy3 walkBanner cfg.language (cfg.camera.navigation == Walk) cfg.xboxConnected
         , Lazy.lazy toastView cfg.toast
         , case cfg.selectedLot of
@@ -427,6 +435,85 @@ statsPill lang stats =
             , statItem FeatherIcons.sun Brand.rainbowMediumGreen (T.statGreen lang) (String.fromInt stats.parks ++ "%") "stat-green"
             , divider
             , statItem FeatherIcons.award Brand.rainbowLightOrange (T.statScore lang) (String.fromInt stats.score) "stat-score"
+            ]
+        ]
+
+
+{-| Budget, date and clock speed of a Sim city, under the top bar.
+-}
+simHud : Language -> SimState -> Actions msg -> Html msg
+simHud lang state actions =
+    let
+        speedButton speed icon =
+            let
+                active =
+                    state.speed == speed
+            in
+            button
+                [ Attr.type_ "button"
+                , onClick (actions.onSetSimSpeed speed)
+                , Attr.title (T.simSpeedLabel lang speed)
+                , Attr.attribute "aria-label" (T.simSpeedLabel lang speed)
+                , Attr.attribute "aria-pressed" (boolAttr active)
+                , Attr.attribute "data-testid" ("sim-speed-" ++ Sim.speedToString speed)
+                , Attr.class
+                    ("touch-target inline-flex items-center justify-center min-w-8 h-8 px-1.5 rounded-full text-[11px] font-extrabold cursor-pointer transition-colors "
+                        ++ (if active then
+                                "bg-brand-yellow text-brand"
+
+                            else
+                                "text-slate-200 hover:bg-white/10"
+                           )
+                    )
+                ]
+                [ icon ]
+
+        iconOf i =
+            i |> FeatherIcons.withSize 13 |> FeatherIcons.toHtml []
+
+        date =
+            T.simDateLabel lang (Sim.monthOfYear state) (Sim.year state)
+
+        funds =
+            T.nupit lang state.funds
+    in
+    div
+        [ Attr.class "absolute top-[6.25rem] lg:top-16 sm:short:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-auto"
+        , Attr.attribute "data-testid" "sim-hud"
+        ]
+        [ div [ Attr.class "inline-flex items-center gap-2 h-10 pl-3.5 pr-1 rounded-full bg-slate-900/85 backdrop-blur-md border border-brand-yellow/40 shadow-lg text-xs whitespace-nowrap" ]
+            [ span
+                [ Attr.class
+                    ("inline-flex items-center gap-1.5 font-mono font-bold tabular-nums "
+                        ++ (if state.funds < 0 then
+                                "text-rose-300"
+
+                            else
+                                "text-brand-yellow"
+                           )
+                    )
+                , Attr.title (T.simFundsLabel lang ++ ": " ++ funds)
+                , Attr.attribute "aria-label" (T.simFundsLabel lang ++ ": " ++ funds)
+                , Attr.attribute "data-testid" "sim-funds"
+                ]
+                [ iconOf FeatherIcons.disc, text funds ]
+            , span [ Attr.class "w-px h-3.5 bg-white/15 shrink-0" ] []
+            , span
+                [ Attr.class "inline-flex items-center gap-1.5 text-slate-200 font-semibold"
+                , Attr.title date
+                , Attr.attribute "data-testid" "sim-date"
+                ]
+                [ iconOf FeatherIcons.calendar
+                , span [ Attr.class "hidden sm:inline" ] [ text date ]
+                , span [ Attr.class "sm:hidden font-mono" ] [ text (T.simDateShort (Sim.monthOfYear state) (Sim.year state)) ]
+                ]
+            , span [ Attr.class "w-px h-3.5 bg-white/15 shrink-0" ] []
+            , div [ Attr.class "inline-flex items-center gap-0.5", Attr.attribute "role" "group", Attr.attribute "aria-label" (T.tr lang "Game speed" "Pelinopeus") ]
+                [ speedButton Paused (iconOf FeatherIcons.pause)
+                , speedButton Normal (iconOf FeatherIcons.play)
+                , speedButton Fast (text "2×")
+                , speedButton Fastest (text "4×")
+                ]
             ]
         ]
 
@@ -726,7 +813,19 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang xboxConnecte
         , if showLotTemplates then
             div [ Attr.class "pt-1.5 border-t border-white/10 grid grid-cols-3 gap-1.5 max-h-40 overflow-y-auto palette-scroll-y" ]
                 (List.indexedMap
-                    (\idx tmpl -> templateQuickButton xboxConnected (idx == modBy (max 1 (List.length Templates.all)) templateCursor) lang actions.onStampTemplate tmpl)
+                    (\idx tmpl ->
+                        templateQuickButton xboxConnected
+                            (idx == modBy (max 1 (List.length Templates.all)) templateCursor)
+                            lang
+                            (if Sim.isSim city then
+                                Just (Economy.documentCost tmpl.document)
+
+                             else
+                                Nothing
+                            )
+                            actions.onStampTemplate
+                            tmpl
+                    )
                     Templates.all
                 )
 
@@ -800,8 +899,8 @@ quickLotBtn xboxConnected maybeBtn label icon msg testId enabled danger =
         ]
 
 
-templateQuickButton : Bool -> Bool -> Language -> (Template -> msg) -> Template -> Html msg
-templateQuickButton xboxConnected focused lang onStamp tmpl =
+templateQuickButton : Bool -> Bool -> Language -> Maybe Int -> (Template -> msg) -> Template -> Html msg
+templateQuickButton xboxConnected focused lang price onStamp tmpl =
     let
         title =
             T.tr lang tmpl.nameEn tmpl.nameFi
@@ -810,7 +909,12 @@ templateQuickButton xboxConnected focused lang onStamp tmpl =
             T.tr lang tmpl.descriptionEn tmpl.descriptionFi
 
         tip =
-            title ++ " (" ++ String.fromInt tmpl.heightPlates ++ "/32) • " ++ desc
+            title
+                ++ " ("
+                ++ String.fromInt tmpl.heightPlates
+                ++ "/32) • "
+                ++ desc
+                ++ (price |> Maybe.map (\p -> " • " ++ T.nupit lang p) |> Maybe.withDefault "")
     in
     button
         ([ Attr.type_ "button"
@@ -830,8 +934,14 @@ templateQuickButton xboxConnected focused lang onStamp tmpl =
         )
         [ p [ Attr.class "text-[11px] font-bold text-slate-100 truncate" ]
             [ text title ]
-        , span [ Attr.class "text-[10px] font-mono text-sky-300" ]
-            [ text (String.fromInt tmpl.heightPlates ++ "/32") ]
+        , case price of
+            Just p ->
+                span [ Attr.class "text-[10px] font-mono font-bold text-brand-yellow" ]
+                    [ text (T.nupit lang p) ]
+
+            Nothing ->
+                span [ Attr.class "text-[10px] font-mono text-sky-300" ]
+                    [ text (String.fromInt tmpl.heightPlates ++ "/32") ]
         ]
 
 

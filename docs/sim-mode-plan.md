@@ -40,7 +40,9 @@ building does.
 
 ### Money
 
-- Money is counted in **nupit** (studs). A Sim city starts with e.g. **5 000 nuppia**.
+- Money is counted in **nupit** (studs). A Sim city starts with **2 000 nuppia**
+  (starter templates cost 64–226 each, so that is about a dozen template lots).
+  Lots in the chosen starter layout come free.
 - **Brick price** = footprint in studs × height in plates × colour factor,
   rounded, with a minimum of 1. In common colours a 1×1 plate costs 1, a 2×4
   brick 24, and a 6×6 plate 36. Windows and special pieces (lamps, plants,
@@ -104,7 +106,9 @@ what to build next. Workers are about 50 % of residents.
 
 ### Time
 
-- One month every **4 s** at 1×, with **pause / 1× / 2× / 4×**.
+- One month every **4 s** at 1×, with **pause / 1× / 2× / 4×**. The clock
+  runs on animation frames, so it also stops when the tab is hidden; the city
+  is saved every three months and on every lot change.
 - The clock stops while the brick editor or a modal is open, so building
   never costs game time.
 - Each month: fill rates update, taxes and upkeep are booked, demand is
@@ -126,6 +130,9 @@ All rules are pure Elm modules, so they can be unit-tested without the renderer.
 | `City.Render` | Optional overlays: zone tint on lots, "no road" marker, land value / pollution heat map |
 | `Pages.MainMenu` | "New Sim city" choice with starting budget |
 
+Until phase 5, a Sim city can't host a shared room or change its grid size,
+and a city received from a room always loads as Sandbox.
+
 Balance numbers live only in `SimConfig`, so tuning doesn't touch the logic.
 
 ## Phases
@@ -134,7 +141,7 @@ Balance numbers live only in `SimConfig`, so tuning doesn't touch the logic.
    bug, inferring only for imported custom lots); add a zone picker to the editor; add
    `City.Economy` and show each lot's brick value in Sandbox too. Tests for
    prices and deltas.
-2. **Sim core**: `GameMode`, `SimState`, persistence, "New Sim city" in the
+2. **Sim core** (done): `GameMode`, `SimState`, persistence, "New Sim city" in the
    menu, the budget charged on save, the monthly clock with pause and speed, and the budget/date HUD.
 3. **Zones at work**: capacity, road access, fill, taxes, upkeep, RCI meters,
    lot inspector details, zone tint and no-road markers.
