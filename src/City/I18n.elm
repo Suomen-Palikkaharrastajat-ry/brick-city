@@ -15,6 +15,9 @@ module City.I18n exposing
     , boundsExceededShort
     , boundsIssueText
     , boundsSafeShort
+    , brickValueHeading
+    , brickValueHint
+    , brickValueShort
     , builderNameLabel
     , buildersHeading
     , cancelButton
@@ -48,6 +51,11 @@ module City.I18n exposing
     , formatTimestamp
     , fromFlag
     , fullscreenLabel
+    , gameModeLabel
+    , gameModeSandbox
+    , gameModeSandboxHint
+    , gameModeSim
+    , gameModeSimHint
     , gridDimensionsHint
     , gridSizeLabel
     , heightMeterLabel
@@ -64,6 +72,9 @@ module City.I18n exposing
     , loadingBricksLabel
     , lotLabel
     , lotTemplatesToggle
+    , lotTypeAutoHint
+    , lotTypeAutoLabel
+    , lotTypeHeading
     , menuButton
     , modeOrbitLabel
     , modeTopDownLabel
@@ -72,6 +83,7 @@ module City.I18n exposing
     , modeWalkShort
     , muteLabel
     , newCityHeading
+    , nupit
     , offlineSaveNotice
     , partCountShort
     , pasteBuildHint
@@ -89,6 +101,7 @@ module City.I18n exposing
     , qualityModeLabel
     , qualityStatusLabel
     , quickTemplatesLabel
+    , rebuildChangeLabel
     , roomCopiedToast
     , roomHeading
     , roomSharingTab
@@ -99,6 +112,23 @@ module City.I18n exposing
     , savedLocallyLabel
     , searchPartsPlaceholder
     , selectLotHint
+    , simBudgetAfterLabel
+    , simBudgetHeading
+    , simCannotAffordNotice
+    , simDateLabel
+    , simDateShort
+    , simDemandTooltip
+    , simFundsLabel
+    , simGridLockedHint
+    , simNetTooltip
+    , simNoResizeNotice
+    , simNoRoadNotice
+    , simNoRoomsNotice
+    , simOccupantsLabel
+    , simOverBudgetNotice
+    , simPerMonthSuffix
+    , simSpeedLabel
+    , simUpkeepLabel
     , soundOffLabel
     , soundOnLabel
     , startBuildingButton
@@ -125,6 +155,7 @@ module City.I18n exposing
     , uploadLdrawLabel
     , walkHint
     , youTag
+    , zoneLetter
     )
 
 {-| Finnish and English localization for Brick City (`brick-city`).
@@ -133,7 +164,8 @@ all other Brick Family applications.
 -}
 
 import City.Templates exposing (CityPreset(..))
-import City.Types exposing (BoundsIssue(..), ElementCategory(..))
+import City.Types exposing (BoundsIssue(..), Demand, ElementCategory(..), SimSpeed(..))
+import City.Zones exposing (Zone(..))
 import I18n exposing (Language(..))
 import Time exposing (Month(..))
 
@@ -534,6 +566,334 @@ categoryLabel lang category =
 
         Custom ->
             tr lang "Custom" "Oma malli"
+
+
+{-| An amount of Sim mode money: "1 nuppi", "245 nuppia" / "1 stud", "245 studs".
+-}
+nupit : Language -> Int -> String
+nupit lang amount =
+    let
+        n =
+            String.fromInt amount
+    in
+    if abs amount == 1 then
+        tr lang (n ++ " stud") (n ++ " nuppi")
+
+    else
+        tr lang (n ++ " studs") (n ++ " nuppia")
+
+
+{-| Toast when a lot change costs more than the city has.
+-}
+simCannotAffordNotice : Language -> Int -> Int -> String
+simCannotAffordNotice lang cost funds =
+    tr lang
+        ("Not enough money: this costs " ++ nupit lang cost ++ ", the city has " ++ nupit lang funds ++ ".")
+        ("Rahat eivät riitä: tämä maksaa " ++ nupit lang cost ++ ", kaupungilla on " ++ nupit lang funds ++ ".")
+
+
+{-| Toast when trying to resize a Sim city's grid.
+-}
+simNoResizeNotice : Language -> String
+simNoResizeNotice lang =
+    tr lang
+        "A Sim city's grid size is fixed for now."
+        "Kaupunkipelin ruudukon kokoa ei voi vielä muuttaa."
+
+
+{-| Toast when trying to share a Sim city in a room.
+-}
+simNoRoomsNotice : Language -> String
+simNoRoomsNotice lang =
+    tr lang
+        "Shared rooms are free build only for now. Start a free-build city to share it."
+        "Yhteiskaupungit ovat toistaiseksi vain vapaata rakentelua. Aloita vapaan rakentelun kaupunki jakaaksesi sen."
+
+
+finnishMonths : List String
+finnishMonths =
+    [ "tammikuu", "helmikuu", "maaliskuu", "huhtikuu", "toukokuu", "kesäkuu", "heinäkuu", "elokuu", "syyskuu", "lokakuu", "marraskuu", "joulukuu" ]
+
+
+englishMonths : List String
+englishMonths =
+    [ "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" ]
+
+
+monthNameOf : Language -> Int -> String
+monthNameOf lang month =
+    (case lang of
+        Fi ->
+            finnishMonths
+
+        En ->
+            englishMonths
+    )
+        |> List.drop (month - 1)
+        |> List.head
+        |> Maybe.withDefault ""
+
+
+{-| Sim calendar date, e.g. "March, year 2" / "maaliskuu, vuosi 2".
+-}
+simDateLabel : Language -> Int -> Int -> String
+simDateLabel lang month year =
+    tr lang
+        (monthNameOf lang month ++ ", year " ++ String.fromInt year)
+        (monthNameOf lang month ++ ", vuosi " ++ String.fromInt year)
+
+
+{-| Compact Sim date for the HUD, e.g. "3/2".
+-}
+simDateShort : Int -> Int -> String
+simDateShort month year =
+    String.fromInt month ++ "/" ++ String.fromInt year
+
+
+{-| Label of the city's money in the HUD.
+-}
+simFundsLabel : Language -> String
+simFundsLabel lang =
+    tr lang "Budget" "Kassa"
+
+
+{-| Label of a clock speed button.
+-}
+simSpeedLabel : Language -> SimSpeed -> String
+simSpeedLabel lang speed =
+    case speed of
+        Paused ->
+            tr lang "Pause" "Tauko"
+
+        Normal ->
+            tr lang "Normal speed" "Normaali nopeus"
+
+        Fast ->
+            tr lang "Fast" "Nopea"
+
+        Fastest ->
+            tr lang "Fastest" "Nopein"
+
+
+{-| Heading for the game mode choice in the main menu.
+-}
+gameModeLabel : Language -> String
+gameModeLabel lang =
+    tr lang "Game mode" "Pelitapa"
+
+
+{-| Free-build game mode.
+-}
+gameModeSandbox : Language -> String
+gameModeSandbox lang =
+    tr lang "Free build" "Vapaa rakentelu"
+
+
+{-| Sim mode.
+-}
+gameModeSim : Language -> String
+gameModeSim lang =
+    tr lang "City sim" "Kaupunkipeli"
+
+
+{-| What free build means.
+-}
+gameModeSandboxHint : Language -> String
+gameModeSandboxHint lang =
+    tr lang "Build anything, no money needed." "Rakenna mitä vain, rahaa ei tarvita."
+
+
+{-| What Sim mode means.
+-}
+gameModeSimHint : Language -> String
+gameModeSimHint lang =
+    tr lang
+        "Every brick costs studs. Start with a budget on a 4×4 grid."
+        "Jokainen palikka maksaa nuppeja. Aloitat kassalla 4×4-ruudukolla."
+
+
+{-| Grid sizes are locked in Sim mode.
+-}
+simGridLockedHint : Language -> String
+simGridLockedHint lang =
+    tr lang "City sim starts on 4×4." "Kaupunkipeli alkaa 4×4-ruudukolla."
+
+
+{-| Heading of the budget row in the editor.
+-}
+simBudgetHeading : Language -> String
+simBudgetHeading lang =
+    tr lang "Budget" "Kassa"
+
+
+{-| Budget left after saving this edit.
+-}
+simBudgetAfterLabel : Language -> Int -> String
+simBudgetAfterLabel lang amount =
+    tr lang ("After saving: " ++ nupit lang amount) ("Tallennuksen jälkeen: " ++ nupit lang amount)
+
+
+{-| Editor notice when saving would cost more than the city has.
+-}
+simOverBudgetNotice : Language -> Int -> String
+simOverBudgetNotice lang missing =
+    tr lang
+        ("Not enough money to save: " ++ nupit lang missing ++ " short. Remove or recolour bricks.")
+        ("Rahat eivät riitä tallennukseen: puuttuu " ++ nupit lang missing ++ ". Poista palikoita tai vaihda halvempi väri.")
+
+
+{-| Tooltip of last month's net income.
+-}
+simNetTooltip : Language -> Int -> Int -> String
+simNetTooltip lang income upkeep =
+    tr lang
+        ("Last month: taxes " ++ nupit lang income ++ ", upkeep " ++ nupit lang upkeep)
+        ("Viime kuussa: verot " ++ nupit lang income ++ ", ylläpito " ++ nupit lang upkeep)
+
+
+{-| Suffix for an amount per month: "/mo" or "/kk".
+-}
+simPerMonthSuffix : Language -> String
+simPerMonthSuffix lang =
+    tr lang "/mo" "/kk"
+
+
+demandWord : Language -> Float -> String
+demandWord lang value =
+    if value > 0.33 then
+        tr lang "high" "suuri"
+
+    else if value > 0.05 then
+        tr lang "some" "jonkin verran"
+
+    else if value < -0.05 then
+        tr lang "too many" "liikaa"
+
+    else
+        tr lang "none" "ei"
+
+
+{-| Tooltip of the RCI demand meters.
+-}
+simDemandTooltip : Language -> Demand -> String
+simDemandTooltip lang d =
+    tr lang
+        ("Demand: residential " ++ demandWord lang d.residential ++ ", commercial " ++ demandWord lang d.commercial ++ ", industrial " ++ demandWord lang d.industrial)
+        ("Kysyntä: asuminen " ++ demandWord lang d.residential ++ ", liike " ++ demandWord lang d.commercial ++ ", teollisuus " ++ demandWord lang d.industrial)
+
+
+{-| One-letter zone label for the demand meters: R/C/I or A/L/T.
+-}
+zoneLetter : Language -> ElementCategory -> String
+zoneLetter lang category =
+    case category of
+        Residential ->
+            tr lang "R" "A"
+
+        Commercial ->
+            tr lang "C" "L"
+
+        Industrial ->
+            tr lang "I" "T"
+
+        _ ->
+            ""
+
+
+{-| Residents or jobs of a zone lot, e.g. "Residents 12 / 23".
+-}
+simOccupantsLabel : Language -> Zone -> Int -> Int -> String
+simOccupantsLabel lang zone current capacity =
+    let
+        counts =
+            String.fromInt current ++ " / " ++ String.fromInt capacity
+    in
+    case zone of
+        ResidentialZone ->
+            tr lang ("Residents " ++ counts) ("Asukkaita " ++ counts)
+
+        CommercialZone ->
+            tr lang ("Shop jobs " ++ counts) ("Liikkeen työpaikkoja " ++ counts)
+
+        IndustrialZone ->
+            tr lang ("Factory jobs " ++ counts) ("Tehtaan työpaikkoja " ++ counts)
+
+
+{-| Warning on a zone lot with no road access.
+-}
+simNoRoadNotice : Language -> String
+simNoRoadNotice lang =
+    tr lang
+        "No road: build a road next to this lot, linked to the edge of the map."
+        "Ei tietä: rakenna viereen tie, joka yhtyy kartan reunaan."
+
+
+{-| Monthly upkeep of a road or service lot.
+-}
+simUpkeepLabel : Language -> Int -> String
+simUpkeepLabel lang amount =
+    tr lang ("Upkeep " ++ nupit lang amount ++ "/mo") ("Ylläpito " ++ nupit lang amount ++ "/kk")
+
+
+{-| Heading for a lot's brick value in the editor.
+-}
+brickValueHeading : Language -> String
+brickValueHeading lang =
+    tr lang "Brick value" "Palikoiden arvo"
+
+
+{-| Short brick value for compact rows, e.g. "245 studs".
+-}
+brickValueShort : Language -> Int -> String
+brickValueShort lang amount =
+    tr lang ("Value " ++ nupit lang amount) ("Arvo " ++ nupit lang amount)
+
+
+{-| How brick prices work.
+-}
+brickValueHint : Language -> String
+brickValueHint lang =
+    tr lang
+        "Studs × plates per brick. Rare colours ×1.5, transparent ×2. Removed bricks refund half."
+        "Nuppia × levyjä per palikka. Harvinaiset värit ×1,5, läpinäkyvät ×2. Poistetuista palikoista saa puolet takaisin."
+
+
+{-| Cost of this edit compared to the lot as it was opened.
+-}
+rebuildChangeLabel : Language -> Int -> String
+rebuildChangeLabel lang net =
+    let
+        signed =
+            if net > 0 then
+                "+" ++ nupit lang net
+
+            else
+                nupit lang net
+    in
+    tr lang ("This edit: " ++ signed) ("Tämä muutos: " ++ signed)
+
+
+{-| Heading for the lot type picker in the editor.
+-}
+lotTypeHeading : Language -> String
+lotTypeHeading lang =
+    tr lang "Lot type" "Tontin tyyppi"
+
+
+{-| Picker label for letting the game guess the lot type on save.
+-}
+lotTypeAutoLabel : Language -> String
+lotTypeAutoLabel lang =
+    tr lang "Detect" "Tunnista"
+
+
+{-| Explains the automatic lot type.
+-}
+lotTypeAutoHint : Language -> String
+lotTypeAutoHint lang =
+    tr lang
+        "Guessed from colours and height when you save."
+        "Arvataan väreistä ja korkeudesta tallennettaessa."
 
 
 {-| Height unit label (plates).

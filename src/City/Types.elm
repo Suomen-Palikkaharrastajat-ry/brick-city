@@ -3,13 +3,18 @@ module City.Types exposing
     , CityGrid
     , CityRoom
     , CityStats
+    , Demand
     , ElementCategory(..)
+    , GameMode(..)
     , LotCoord
     , LotElement
+    , LotSim
     , LotState(..)
     , PeerPresence
     , RoomConnection(..)
     , RoomRole(..)
+    , SimSpeed(..)
+    , SimState
     , ViewMode(..)
     , categoryFromString
     , categoryToString
@@ -180,6 +185,67 @@ type alias CityGrid =
     , rows : Int
     , lots : Dict ( Int, Int ) LotElement
     , version : Int
+    , mode : GameMode
+    }
+
+
+{-| How a city is played: free building (`Sandbox`) or the Sim mode economy
+game, which carries its own state. See `docs/sim-mode-plan.md`.
+-}
+type GameMode
+    = Sandbox
+    | Sim SimState
+
+
+{-| Clock speed of a Sim city.
+-}
+type SimSpeed
+    = Paused
+    | Normal
+    | Fast
+    | Fastest
+
+
+{-| Saved state of a Sim city.
+
+  - `funds`: money in nupit (studs); may go below zero later, with upkeep
+  - `month`: months since the city was founded (0 = January of year 1)
+  - `speed`: clock speed, kept so a reloaded city resumes as it was
+  - `history`: funds at the end of each month, newest first, capped
+  - `lots`: residents or jobs on each zone lot (see `LotSim`)
+  - `demand`: the RCI demand meters, -1 to 1, from the last month
+  - `lastIncome`, `lastUpkeep`: taxes and upkeep booked last month
+
+-}
+type alias SimState =
+    { funds : Int
+    , month : Int
+    , speed : SimSpeed
+    , history : List Int
+    , lots : Dict ( Int, Int ) LotSim
+    , demand : Demand
+    , lastIncome : Int
+    , lastUpkeep : Int
+    }
+
+
+{-| Residents (residential zone) or jobs (commercial and industrial) filled on
+one lot, and the lot type they were counted for: when a lot's type changes,
+its count starts again from zero.
+-}
+type alias LotSim =
+    { category : ElementCategory
+    , occupants : Int
+    }
+
+
+{-| Demand for residential, commercial and industrial zones, from -1 (people
+or businesses leave) to 1 (they move in as fast as they can).
+-}
+type alias Demand =
+    { residential : Float
+    , commercial : Float
+    , industrial : Float
     }
 
 

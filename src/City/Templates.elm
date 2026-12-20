@@ -30,7 +30,7 @@ covering `-80..80` LDU in X and Z, and stays strictly within the max height of
 -}
 
 import City.Bounds as Bounds
-import City.Types exposing (CityGrid, ElementCategory(..), LotElement, hashLdrawText)
+import City.Types exposing (CityGrid, ElementCategory(..), GameMode(..), LotElement, hashLdrawText)
 import Dict
 import I18n exposing (Language(..))
 import LDraw.Document as Document exposing (Document)
@@ -128,6 +128,7 @@ blankCity name cols rows =
     , rows = Bounds.clampGridSize rows
     , lots = Dict.empty
     , version = 1
+    , mode = Sandbox
     }
 
 
@@ -212,6 +213,7 @@ cityFromPreset lang preset rawName rawSize =
     , rows = size
     , lots = lots
     , version = 1
+    , mode = Sandbox
     }
 
 
@@ -235,6 +237,7 @@ defaultStarterCity lang =
     , rows = 4
     , lots = harborTownLots lang 4
     , version = 1
+    , mode = Sandbox
     }
 
 
