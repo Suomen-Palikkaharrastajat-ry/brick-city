@@ -23,9 +23,10 @@ module GamepadTest exposing (suite)
 
 import City.Mesh as Mesh
 import City.Render as Render
+import City.Sim as Sim
 import City.Stats as Stats
 import City.Templates as Templates exposing (CityPreset(..))
-import City.Types exposing (CityGrid, CityRoom, ElementCategory(..), LotCoord, RoomConnection(..), RoomRole(..), ViewMode(..))
+import City.Types exposing (CityGrid, CityRoom, ElementCategory(..), LotCoord, RoomConnection(..), RoomRole(..), SimOverlay(..), ViewMode(..))
 import Dict
 import Expect
 import Game.Gamepad as Gamepad
@@ -103,6 +104,7 @@ dummyMenuActions =
     , onCityNameChanged = \_ -> ()
     , onSelectGridSize = \_ -> ()
     , onSetSimMode = \_ -> ()
+    , onSetSimRules = \_ -> ()
     , onSelectPreset = \_ -> ()
     , onSetPreviewSource = \_ -> ()
     , onStartNewCity = ()
@@ -162,6 +164,8 @@ dummyCityActions =
     , onToggleMute = ()
     , onNoOp = ()
     , onSetSimSpeed = \_ -> ()
+    , onCycleSimOverlay = ()
+    , onTakeSimLoan = ()
     }
 
 
@@ -205,6 +209,7 @@ menuViewDataOf xbox focus withSaved =
     , newCityName = "Kaupunki"
     , gridSize = 4
     , simMode = False
+    , simRules = Sim.defaultRules
     , preset = GridMetropolis
     , room = solo
     , roomCodeInput = ""
@@ -260,6 +265,7 @@ cityViewHtmlOf xbox showTemplates tmplCursor modal mCursor =
         , xboxConnected = xbox
         , templateCursor = tmplCursor
         , modalCursor = mCursor
+        , simOverlay = NoOverlay
         , actions = dummyCityActions
         }
 

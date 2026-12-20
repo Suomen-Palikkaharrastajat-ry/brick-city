@@ -220,6 +220,92 @@ suite =
                             |> (\s -> s.funds - Sim.newState.funds + 36 * 2)
                 in
                 earned |> Expect.atLeast (Economy.documentCost house.document)
+        , describe "land value and pollution (opt-in Phase 4)"
+            [ test "parks and canals raise nearby residential land value" <|
+                \_ ->
+                    let
+                        plain =
+                            cityWith [ ( ( 0, 0 ), road ), ( ( 1, 0 ), house ) ]
+
+                        nice =
+                            cityWith
+                                [ ( ( 0, 0 ), road )
+                                , ( ( 1, 0 ), house )
+                                , ( ( 1, 1 ), Templates.centralPark )
+                                , ( ( 2, 0 ), Templates.waterfrontCanal )
+                                ]
+                    in
+                    Expect.all
+                        [ \_ -> Zones.landValueOf plain ( 1, 0 ) |> Expect.within (Expect.Absolute 0.001) 0.0
+                        , \_ -> Zones.landValueOf nice ( 1, 0 ) |> Expect.greaterThan 0.4
+                        ]
+                        ()
+            , test "industry pollutes nearby residential lots and lowers capacity when enabled" <|
+                \_ ->
+                    let
+                        pollutedCity =
+                            cityWith
+                                [ ( ( 0, 0 ), road )
+                                , ( ( 1, 0 ), house )
+                                , ( ( 1, 1 ), Templates.industrialPlant )
+                                ]
+
+                        lvRules =
+                            { landValue = True, bankruptcy = False, milestones = False, rezoningFee = False }
+
+                        filledPlain =
+                            months 24 pollutedCity Sim.newState
+
+                        filledLV =
+                            months 24 pollutedCity (Sim.newStateWithRules lvRules)
+                    in
+                    Expect.all
+                        [ \_ -> Zones.pollutionOf pollutedCity ( 1, 0 ) |> Expect.within (Expect.Absolute 0.001) 0.35
+                        , \_ -> Zones.landValueOf pollutedCity ( 1, 0 ) |> Expect.lessThan 0.0
+                        , \_ ->
+                            occupantsAt ( 1, 0 ) pollutedCity filledLV
+                                |> Expect.lessThan (occupantsAt ( 1, 0 ) pollutedCity filledPlain)
+                        ]
+                        ()
+            , test "land value raises tax income only when enabled" <|
+                \_ ->
+                    let
+                        city =
+                            cityWith
+                                [ ( ( 0, 0 ), road )
+                                , ( ( 1, 0 ), house )
+                                , ( ( 1, 1 ), Templates.centralPark )
+                                ]
+
+                        lvRules =
+                            { landValue = True, bankruptcy = False, milestones = False, rezoningFee = False }
+
+                        seeded lots =
+                            Dict.fromList [ ( ( 1, 0 ), { category = Residential, occupants = lots } ) ]
+
+                        plainState =
+                            Sim.newState |> (\s -> { s | lots = seeded 20 })
+
+                        lvState =
+                            Sim.newStateWithRules lvRules |> (\s -> { s | lots = seeded 20 })
+                    in
+                    Sim.taxesFor city lvState |> Expect.greaterThan (Sim.taxesFor city plainState)
+            , test "commercial lots earn land value bonus from adjacent residential lots" <|
+                \_ ->
+                    let
+                        alone =
+                            cityWith [ ( ( 0, 0 ), road ), ( ( 1, 0 ), Templates.highRise ) ]
+
+                        nearHomes =
+                            cityWith
+                                [ ( ( 0, 0 ), road )
+                                , ( ( 1, 0 ), Templates.highRise )
+                                , ( ( 1, 1 ), house )
+                                ]
+                    in
+                    Zones.landValueOf nearHomes ( 1, 0 )
+                        |> Expect.greaterThan (Zones.landValueOf alone ( 1, 0 ))
+            ]
         ]
 
 

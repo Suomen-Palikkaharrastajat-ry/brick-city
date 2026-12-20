@@ -191,13 +191,17 @@ function normalizeSnapshot(raw) {
       }
     }
   }
-  return {
+  const normalized = {
     cityName: typeof raw.cityName === 'string' && raw.cityName.trim() ? raw.cityName : 'Palikkakaupunki',
     cols,
     rows,
     lots,
     version: Math.max(0, Math.floor(Number(raw.version) || 0)),
   }
+  if (raw.sim && typeof raw.sim === 'object' && !Array.isArray(raw.sim)) {
+    normalized.sim = raw.sim
+  }
+  return normalized
 }
 
 export function createCitySyncManager(ports, signalingUrl = DEFAULT_SIGNALING_URL, options = {}) {
@@ -385,6 +389,21 @@ export function createCitySyncManager(ports, signalingUrl = DEFAULT_SIGNALING_UR
     if (msg.type === 'lot_update') {
       const row = Number(msg.row)
       const col = Number(msg.col)
+      if (snapshot.sim) {
+        if (
+          Number.isInteger(row) &&
+          Number.isInteger(col) &&
+          row >= 0 &&
+          col >= 0 &&
+          row < snapshot.rows &&
+          col < snapshot.cols
+        ) {
+          // In Sim rooms, host Elm authoritatively validates, charges the shared
+          // budget, and broadcasts the resulting city_snapshot.
+          emitLotToElm(row, col, msg.element ?? null, slot)
+        }
+        return
+      }
       if (applyLotMutation(row, col, msg.element ?? null)) {
         broadcaster.latestBytes = snapshotPayload()
         broadcastToGuests({
@@ -401,6 +420,10 @@ export function createCitySyncManager(ports, signalingUrl = DEFAULT_SIGNALING_UR
     }
 
     if (msg.type === 'city_replace' && msg.snapshot) {
+      if (snapshot.sim) {
+        // Host is authoritative in Sim rooms; ignore guest full-city replacements.
+        return
+      }
       snapshot = normalizeSnapshot(msg.snapshot)
       snapshot.version += 1
       persistRoomSnapshot()

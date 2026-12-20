@@ -10,6 +10,7 @@ module Pages.Build exposing
     , resize
     , setBudget
     , setLanguage
+    , setSimContext
     , setXboxConnected
     , subscriptions
     , tickGamepad
@@ -121,6 +122,9 @@ type alias Model =
     , recentParts : List String
     , tidyFixes : List Health.Fix
     , originalDocument : Document
+    , originalCategory : ElementCategory
+    , wasBuilt : Bool
+    , rezoningFee : Int
     , budget : Maybe Int
     , measuredBounds : Bounds.DocumentBounds
     , hasBoundsViolation : Bool
@@ -278,6 +282,9 @@ init config coord initial =
             , recentParts = initialRecentParts
             , tidyFixes = computeTidyFixes fittedStudio
             , originalDocument = initial.document
+            , originalCategory = initial.category
+            , wasBuilt = False
+            , rezoningFee = 0
             , budget = Nothing
             , measuredBounds = initialMeasure.measuredBounds
             , hasBoundsViolation = initialMeasure.hasBoundsViolation
@@ -1476,6 +1483,20 @@ topBar model heightPlates hasViolations =
 
         hasTidyFixes =
             tidyCount > 0
+
+        saveOverBudget =
+            overBudget model
+
+        saveDisabled =
+            saveOverBudget /= Nothing
+
+        saveTitle =
+            case saveOverBudget of
+                Just missing ->
+                    T.saveAndReturnButton lang ++ " (" ++ T.simOverBudgetShort lang missing ++ ")"
+
+                Nothing ->
+                    T.saveAndReturnButton lang
     in
     div
         [ Attr.class "absolute top-0 left-0 right-0 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none"
@@ -1486,10 +1507,19 @@ topBar model heightPlates hasViolations =
             [ button
                 [ Attr.type_ "button"
                 , onClick Finish
+                , Attr.disabled saveDisabled
                 , Attr.attribute "data-testid" "save-lot-button"
-                , Attr.title (T.saveAndReturnButton lang)
-                , Attr.attribute "aria-label" (T.saveAndReturnButton lang)
-                , Attr.class "touch-target inline-flex items-center gap-1.5 h-10 px-3.5 sm:px-4 rounded-full bg-brand-yellow text-brand font-extrabold text-xs sm:text-sm cursor-pointer shadow-xl active:brightness-110 shrink-0"
+                , Attr.title saveTitle
+                , Attr.attribute "aria-label" saveTitle
+                , Attr.class
+                    ("touch-target inline-flex items-center gap-1.5 h-10 px-3.5 sm:px-4 rounded-full font-extrabold text-xs sm:text-sm shadow-xl shrink-0 "
+                        ++ (if saveDisabled then
+                                "bg-slate-700 text-slate-400 cursor-not-allowed opacity-70"
+
+                            else
+                                "bg-brand-yellow text-brand cursor-pointer active:brightness-110"
+                           )
+                    )
                 ]
                 [ XboxHints.smallHintOrIcon model.xboxConnected BtnStart (FeatherIcons.check |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [])
                 , span [ Attr.class "hidden md:tall:inline" ] [ text (T.saveAndReturnButton lang) ]
@@ -2436,6 +2466,9 @@ viewBrickValue model doc =
 
         change =
             Economy.rebuildCost model.originalDocument doc
+
+        rezone =
+            rezoningCost model
     in
     div
         [ Attr.class "p-3 rounded-2xl bg-slate-800/75 border border-white/10 flex flex-col gap-1"
@@ -2452,11 +2485,17 @@ viewBrickValue model doc =
           else
             p [ Attr.class "text-[11px] font-mono text-slate-300", Attr.attribute "data-testid" "brick-value-change" ]
                 [ text (T.rebuildChangeLabel lang change.net) ]
+        , if rezone > 0 then
+            p [ Attr.class "text-[11px] font-mono text-amber-300", Attr.attribute "data-testid" "rezoning-fee-line" ]
+                [ text (T.simRezoningFeeLabel lang rezone) ]
+
+          else
+            text ""
         , case model.budget of
             Just funds ->
                 let
                     after =
-                        funds - change.net
+                        funds - (change.net + rezone)
                 in
                 p
                     [ Attr.class
@@ -2607,11 +2646,34 @@ setBudget budget model =
     { model | budget = budget }
 
 
-{-| Net cost of saving the current edit, compared to the lot as opened.
+{-| Configure Sim budget and optional rezoning fee context when opening the editor.
+-}
+setSimContext : { budget : Maybe Int, wasBuilt : Bool, rezoningFee : Int } -> Model -> Model
+setSimContext ctx model =
+    { model
+        | budget = ctx.budget
+        , wasBuilt = ctx.wasBuilt
+        , rezoningFee = ctx.rezoningFee
+    }
+
+
+{-| Fixed rezoning fee owed if the player changes a built lot's category.
+-}
+rezoningCost : Model -> Int
+rezoningCost model =
+    if model.wasBuilt && model.rezoningFee > 0 && model.elementCategory /= model.originalCategory then
+        model.rezoningFee
+
+    else
+        0
+
+
+{-| Net cost of saving the current edit, compared to the lot as opened, plus
+any rezoning fee.
 -}
 editCost : Model -> Int
 editCost model =
-    (Economy.rebuildCost model.originalDocument (Core.getDocument model.studio)).net
+    (Economy.rebuildCost model.originalDocument (Core.getDocument model.studio)).net + rezoningCost model
 
 
 {-| Record whether an Xbox controller is connected so the UI can replace icons

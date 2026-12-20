@@ -8,10 +8,11 @@ import City.Economy as Economy
 import City.Persistence as Persistence
 import City.Sim as Sim
 import City.Templates as Templates exposing (CityPreset(..))
-import City.Types exposing (ElementCategory(..), GameMode(..), SimSpeed(..), SimState, ViewMode(..))
+import City.Types exposing (ElementCategory(..), GameMode(..), RoomConnection(..), RoomRole(..), SimRules, SimSpeed(..), SimState, ViewMode(..))
 import Dict
 import Expect
 import I18n exposing (Language(..))
+import Json.Encode as Encode
 import Main exposing (Flags, Model, Msg(..))
 import Pages.Build as Build
 import Test exposing (Test, describe, test)
@@ -265,5 +266,331 @@ suite =
                             ]
                         |> (\m -> ( m.viewMode, fundsOf m ))
                         |> Expect.equal ( CityPage, Just (Sim.config.startingFunds - Economy.documentCost Templates.microHouse.document) )
+            ]
+        , describe "opt-in Phase 4 rules"
+            [ test "all optional Phase 4 rules default to False and Main Menu passes toggled rules into the new city" <|
+                \_ ->
+                    let
+                        customRules : SimRules
+                        customRules =
+                            { landValue = True, bankruptcy = True, milestones = True, rezoningFee = True }
+
+                        m =
+                            Tuple.first (Main.init baseFlags)
+                                |> run [ MenuSetSimMode True, MenuSetSimRules customRules, MenuPickPreset BlankCanvas, StartNewCity ]
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal Sim.defaultRules { landValue = False, bankruptcy = False, milestones = False, rezoningFee = False }
+                        , \_ -> Expect.equal (Just customRules) (Sim.simState m.city |> Maybe.map .rules)
+                        ]
+                        ()
+            , test "bankruptcy triggers after 6 consecutive months in debt when enabled, freezes step, and clears on loan" <|
+                \_ ->
+                    let
+                        bankruptcyRules =
+                            { landValue = False, bankruptcy = True, milestones = False, rezoningFee = False }
+
+                        roadCity =
+                            Templates.cityFromPreset Fi BlankCanvas "Debt" 4
+                                |> (\c -> { c | lots = Dict.fromList [ ( ( 0, 0 ), Templates.elementFromTemplate Fi 1 "t" 0 Templates.straightRoad ) ] })
+
+                        stepN n s =
+                            List.foldl (\_ acc -> Sim.step roadCity acc) s (List.range 1 n)
+
+                        inDebt =
+                            Sim.newStateWithRules bankruptcyRules
+                                |> (\s -> { s | funds = -10 })
+                                |> stepN 6
+
+                        afterFreeze =
+                            Sim.step roadCity inDebt
+
+                        rescued =
+                            Sim.takeBailoutLoan inDebt
+
+                        disabledInDebt =
+                            Sim.newState
+                                |> (\s -> { s | funds = -10 })
+                                |> stepN 8
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal True inDebt.bankrupt
+                        , \_ -> Expect.equal 6 inDebt.monthsInDebt
+                        , \_ -> Expect.equal Paused inDebt.speed
+                        , \_ -> Expect.equal inDebt.month afterFreeze.month
+                        , \_ -> Expect.equal False rescued.bankrupt
+                        , \_ -> Expect.equal 0 rescued.monthsInDebt
+                        , \_ -> Expect.equal Sim.config.bailoutLoan rescued.funds
+                        , \_ -> Expect.equal False disabledInDebt.bankrupt
+                        ]
+                        ()
+            , test "positive month resets monthsInDebt" <|
+                \_ ->
+                    let
+                        bankruptcyRules =
+                            { landValue = False, bankruptcy = True, milestones = False, rezoningFee = False }
+
+                        empty =
+                            emptyCity Fi
+
+                        recovered =
+                            Sim.newStateWithRules bankruptcyRules
+                                |> (\s -> { s | funds = 10, monthsInDebt = 4 })
+                                |> Sim.step empty
+                    in
+                    Expect.equal ( 0, False ) ( recovered.monthsInDebt, recovered.bankrupt )
+            , test "milestones award bonus once, unlock larger grid, and grow the city when enabled" <|
+                \_ ->
+                    let
+                        msRules =
+                            { landValue = False, bankruptcy = False, milestones = True, rezoningFee = False }
+
+                        m0 =
+                            Tuple.first (Main.init baseFlags)
+                                |> run [ MenuSetSimMode True, MenuSetSimRules msRules, MenuPickPreset BlankCanvas, StartNewCity ]
+
+                        houseLots =
+                            List.range 0 3
+                                |> List.map (\c -> ( ( 1, c ), Templates.elementFromTemplate Fi (c + 10) "t" 0 Templates.highRise ))
+                                |> List.map (\( k, el ) -> ( k, { el | category = Residential } ))
+                                |> List.append
+                                    (List.range 0 3
+                                        |> List.map (\c -> ( ( 0, c ), Templates.elementFromTemplate Fi c "t" 0 Templates.straightRoad ))
+                                    )
+                                |> Dict.fromList
+
+                        msCity =
+                            let
+                                c0 =
+                                    m0.city
+                            in
+                            { c0 | lots = houseLots }
+
+                        stateReady =
+                            Sim.newStateWithRules msRules
+                                |> (\s ->
+                                        { s
+                                            | lots =
+                                                List.range 0 3
+                                                    |> List.map (\c -> ( ( 1, c ), { category = Residential, occupants = 30 } ))
+                                                    |> Dict.fromList
+                                        }
+                                   )
+
+                        afterOne =
+                            Sim.step msCity stateReady
+
+                        afterTwo =
+                            Sim.step msCity afterOne
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal [ "town" ] afterOne.reachedMilestones
+                        , \_ -> Expect.equal [ "town" ] afterTwo.reachedMilestones
+                        , \_ -> Expect.equal 5 (Sim.maxUnlockedGridSize afterOne)
+                        , \_ -> Expect.equal 4 (Sim.maxUnlockedGridSize (Sim.step msCity { stateReady | rules = Sim.defaultRules }))
+                        , \_ -> Expect.equal (afterOne.funds - afterOne.lastIncome + afterOne.lastUpkeep - stateReady.funds) 500
+                        ]
+                        ()
+            , test "rezoning fee charges only when changing a built lot's category and rule is enabled" <|
+                \_ ->
+                    let
+                        rzRules =
+                            { landValue = False, bankruptcy = False, milestones = False, rezoningFee = True }
+
+                        m0 =
+                            Tuple.first (Main.init baseFlags)
+                                |> run [ MenuSetSimMode True, MenuSetSimRules rzRules, MenuPickPreset BlankCanvas, StartNewCity ]
+                                |> (\m -> { m | selectedLot = Just { row = 0, col = 0 } })
+                                |> run [ StampTemplate Templates.microHouse ]
+
+                        fundsAfterStamp =
+                            fundsOf m0 |> Maybe.withDefault 0
+
+                        afterRezone =
+                            m0
+                                |> run
+                                    [ EditSelectedLot
+                                    , BuildMsg (Build.CategoryChanged Commercial)
+                                    , BuildMsg Build.Finish
+                                    ]
+
+                        afterSameZone =
+                            m0
+                                |> run
+                                    [ EditSelectedLot
+                                    , BuildMsg Build.Finish
+                                    ]
+
+                        disabledAfterRezone =
+                            newSimCity
+                                |> run [ StampTemplate Templates.microHouse ]
+                                |> (\m ->
+                                        let
+                                            before =
+                                                fundsOf m |> Maybe.withDefault 0
+
+                                            after =
+                                                m
+                                                    |> run
+                                                        [ EditSelectedLot
+                                                        , BuildMsg (Build.CategoryChanged Commercial)
+                                                        , BuildMsg Build.Finish
+                                                        ]
+                                        in
+                                        ( before, fundsOf after |> Maybe.withDefault 0 )
+                                   )
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (Just (fundsAfterStamp - Sim.config.rezoningFee)) (fundsOf afterRezone)
+                        , \_ -> Expect.equal (Just fundsAfterStamp) (fundsOf afterSameZone)
+                        , \_ -> Expect.equal (Tuple.first disabledAfterRezone) (Tuple.second disabledAfterRezone)
+                        ]
+                        ()
+            , test "legacy Phase 2/3 Sim JSON decodes cleanly with opt-in rules defaulted to False" <|
+                \_ ->
+                    let
+                        legacyJson =
+                            """{"cityName":"Old Sim","cols":4,"rows":4,"version":1,"lots":{},"sim":{"funds":1500,"month":3,"speed":"normal","history":[1500]}}"""
+                    in
+                    case Persistence.decodeCityJson legacyJson of
+                        Ok city ->
+                            case city.mode of
+                                Sim s ->
+                                    Expect.all
+                                        [ \_ -> Expect.equal 1500 s.funds
+                                        , \_ -> Expect.equal 3 s.month
+                                        , \_ -> Expect.equal Sim.defaultRules s.rules
+                                        , \_ -> Expect.equal [] s.popHistory
+                                        , \_ -> Expect.equal 0 s.monthsInDebt
+                                        , \_ -> Expect.equal False s.bankrupt
+                                        , \_ -> Expect.equal [] s.reachedMilestones
+                                        ]
+                                        ()
+
+                                Sandbox ->
+                                    Expect.fail "expected Sim mode"
+
+                        Err err ->
+                            Expect.fail ("failed to decode legacy Sim JSON: " ++ Debug.toString err)
+            ]
+        , describe "Phase 5 multiplayer Sim mode"
+            [ test "Sim city is no longer blocked from hosting a room" <|
+                \_ ->
+                    let
+                        ( _, cmd ) =
+                            newSimCity
+                                |> Main.update HostRoom
+                    in
+                    Expect.notEqual Cmd.none cmd
+            , test "guest clock does not advance locally" <|
+                \_ ->
+                    let
+                        guestSim =
+                            newSimCity
+                                |> (\m ->
+                                        let
+                                            r =
+                                                m.room
+                                        in
+                                        { m | room = { r | role = RoomGuest, status = Connected, roomId = "SIM123" } }
+                                   )
+                                |> run (frames 12.0)
+                    in
+                    Sim.simState guestSim.city
+                        |> Maybe.map .month
+                        |> Expect.equal (Just 0)
+            , test "guest receiving a Sim snapshot keeps Sim mode and preserves camera on monthly updates" <|
+                \_ ->
+                    let
+                        simCity =
+                            newSimCity.city
+
+                        encoded =
+                            Persistence.encodeCityValue simCity
+
+                        movedCam =
+                            let
+                                c =
+                                    newSimCity.camera
+                            in
+                            { c | azimuth = 1.23 }
+
+                        guest0 =
+                            newSimCity
+                                |> (\m ->
+                                        let
+                                            r =
+                                                m.room
+                                        in
+                                        { m
+                                            | room = { r | role = RoomGuest, status = Connected, roomId = "SIM123" }
+                                            , camera = movedCam
+                                        }
+                                   )
+
+                        updatedCity =
+                            case simCity.mode of
+                                Sim s ->
+                                    { simCity | mode = Sim { s | month = 2, funds = 1888 } }
+
+                                Sandbox ->
+                                    simCity
+
+                        afterSnap =
+                            guest0
+                                |> run [ RemoteSnapshotReceived (Persistence.encodeCityValue updatedCity) ]
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (Just 1888) (fundsOf afterSnap)
+                        , \_ -> Expect.equal (Just 2) (Sim.simState afterSnap.city |> Maybe.map .month)
+                        , \_ -> Expect.within (Expect.Absolute 0.001) 1.23 afterSnap.camera.azimuth
+                        , \_ -> Expect.notEqual (Encode.encode 0 encoded) ""
+                        ]
+                        ()
+            , test "host charges shared budget on affordable guest RemoteLotUpdated and rejects unaffordable ones" <|
+                \_ ->
+                    let
+                        host0 =
+                            newSimCity
+                                |> (\m ->
+                                        let
+                                            r =
+                                                m.room
+                                        in
+                                        { m | room = { r | role = RoomHost, status = Connected, roomId = "SIM123" } }
+                                   )
+
+                        houseEl =
+                            Templates.elementFromTemplate Fi 10 "Guest" 0 Templates.microHouse
+
+                        houseCost =
+                            Economy.documentCost houseEl.document
+
+                        lotPayload =
+                            Encode.object
+                                [ ( "row", Encode.int 0 )
+                                , ( "col", Encode.int 0 )
+                                , ( "element", Persistence.encodeLotElement houseEl )
+                                , ( "senderSlot", Encode.int 2 )
+                                ]
+
+                        afterAffordable =
+                            host0
+                                |> run [ RemoteLotUpdated lotPayload ]
+
+                        poorHost =
+                            host0 |> withFunds 10
+
+                        afterUnaffordable =
+                            poorHost
+                                |> run [ RemoteLotUpdated lotPayload ]
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal True (Dict.member ( 0, 0 ) afterAffordable.city.lots)
+                        , \_ -> Expect.equal (Just (Sim.config.startingFunds - houseCost)) (fundsOf afterAffordable)
+                        , \_ -> Expect.equal False (Dict.member ( 0, 0 ) afterUnaffordable.city.lots)
+                        , \_ -> Expect.equal (Just 10) (fundsOf afterUnaffordable)
+                        ]
+                        ()
             ]
         ]

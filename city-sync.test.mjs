@@ -380,3 +380,103 @@ test('offline modifications made while disconnected persist to local room cache 
 
   rejoinManager.leaveRoom()
 })
+
+test('Sim room preserves sim state, forwards guest lot_update to host Elm without mutating snapshot, and ignores guest city_replace', async () => {
+  const { FakeBroadcaster, FakeViewer } = createHub()
+  const hostPorts = makeFakePorts()
+  const guestPorts = makeFakePorts()
+  const hostStorage = createMemoryStorage()
+  const guestStorage = createMemoryStorage()
+
+  const host = createCitySyncManager(hostPorts.ports, 'http://signaling.invalid', {
+    Broadcaster: FakeBroadcaster,
+    Viewer: FakeViewer,
+    storage: hostStorage,
+  })
+  const guest = createCitySyncManager(guestPorts.ports, 'http://signaling.invalid', {
+    Broadcaster: FakeBroadcaster,
+    Viewer: FakeViewer,
+    storage: guestStorage,
+  })
+
+  const simCity = {
+    cityName: 'Sim Bay',
+    cols: 4,
+    rows: 4,
+    version: 1,
+    lots: {},
+    sim: {
+      funds: 2000,
+      month: 0,
+      speed: 'normal',
+      history: [],
+      popHistory: [],
+      lots: {},
+      demand: { residential: 0, commercial: 0, industrial: 0 },
+      lastIncome: 0,
+      lastUpkeep: 0,
+      rules: { landValue: true, bankruptcy: false, milestones: true, rezoningFee: false },
+      monthsInDebt: 0,
+      bankrupt: false,
+      milestones: [],
+    },
+  }
+
+  host.createRoom({ roomId: 'SIM001', name: 'Mayor', city: simCity })
+  await settle()
+
+  guest.joinRoom({ roomId: 'SIM001', name: 'Builder' })
+  await settle()
+
+  // Guest receives the full sim state in the initial welcome snapshot
+  const guestSnap = guestPorts.events.snapshots.at(-1)
+  assert.equal(guestSnap.sim.funds, 2000)
+  assert.equal(guestSnap.sim.rules.landValue, true)
+  assert.equal(readCachedRoomCity('SIM001', hostStorage).sim.funds, 2000)
+
+  // Guest sends a lot update: host forwards to Elm without mutating snapshot.lots in JS
+  guest.sendLotUpdate({
+    row: 1,
+    col: 1,
+    element: {
+      id: 'el-sim-1',
+      name: 'House',
+      category: 'residential',
+      ldrawText: '1 15 0 0 0 1 0 0 0 1 0 0 0 1 41539.dat',
+      rotation: 0,
+      updatedAt: 500,
+      updatedBy: 'Builder',
+      partCount: 1,
+      heightPlates: 4,
+    },
+  })
+  await settle()
+
+  assert.equal(hostPorts.events.lotUpdates.length, 1)
+  assert.equal(host.snapshot.lots['1,1'], undefined)
+
+  // Host Elm approves and emits an authoritative snapshot with updated funds + lot
+  host.sendCitySnapshot({
+    ...simCity,
+    lots: { '1,1': hostPorts.events.lotUpdates[0].element },
+    sim: { ...simCity.sim, funds: 1850, month: 1 },
+  })
+  await settle()
+
+  assert.equal(guestPorts.events.snapshots.at(-1).sim.funds, 1850)
+  assert.equal(guestPorts.events.snapshots.at(-1).lots['1,1'].name, 'House')
+
+  // Guest city_replace is ignored in Sim rooms
+  guest.sendCitySnapshot({
+    ...simCity,
+    cityName: 'Hijacked',
+    sim: { ...simCity.sim, funds: 999999 },
+  })
+  await settle()
+
+  assert.equal(host.snapshot.cityName, 'Sim Bay')
+  assert.equal(host.snapshot.sim.funds, 1850)
+
+  host.leaveRoom()
+  guest.leaveRoom()
+})

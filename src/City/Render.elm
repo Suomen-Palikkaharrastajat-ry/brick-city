@@ -45,7 +45,8 @@ Performance optimizations:
 
 import City.Bounds as Bounds
 import City.Mesh as Mesh exposing (LotMesh, MeshCache)
-import City.Types exposing (CityGrid, LotCoord, PeerPresence)
+import City.Types exposing (CityGrid, ElementCategory(..), LotCoord, PeerPresence, SimOverlay(..))
+import City.Zones as Zones
 import Dict
 import Game.BrickLook as BrickLook
 import Game.Quality as Quality exposing (QualityTier(..))
@@ -233,6 +234,30 @@ fallbackSlabMesh =
 
         y =
             0.2
+
+        v1 =
+            { position = vec3 -h y -h }
+
+        v2 =
+            { position = vec3 h y -h }
+
+        v3 =
+            { position = vec3 h y h }
+
+        v4 =
+            { position = vec3 -h y h }
+    in
+    WebGL.triangles [ ( v1, v3, v2 ), ( v1, v4, v3 ) ]
+
+
+tintSlabMesh : Mesh FlatVertex
+tintSlabMesh =
+    let
+        h =
+            Bounds.lotHalfLdu - 1.5
+
+        y =
+            1.8
 
         v1 =
             { position = vec3 -h y -h }
@@ -746,6 +771,7 @@ buildCityEntities :
     , peers : List PeerPresence
     , mySlot : Int
     , warnLots : List LotCoord
+    , overlay : SimOverlay
     , time : Float
     , width : Int
     , height : Int
@@ -850,6 +876,10 @@ buildCityEntities cfg =
                                 )
                     )
 
+        -- Sim mode: optional zone tint or land value / pollution overlay slabs.
+        tintEntities =
+            buildOverlayEntities cfg.city cfg.overlay viewMat projMat
+
         -- Sim mode: zone lots that need a road get a thin red frame.
         warnEntities =
             List.map (\coord -> lotHighlightEntity cfg.city coord (vec4 0.94 0.27 0.27 0.8) 3.0 viewMat projMat) cfg.warnLots
@@ -858,6 +888,7 @@ buildCityEntities cfg =
         :: ground
         :: surfaceEntities
         ++ edgeEntities
+        ++ tintEntities
         ++ warnEntities
         ++ hoverEntities
         ++ selectionEntities
@@ -875,6 +906,7 @@ renderCityCanvas :
     , peers : List PeerPresence
     , mySlot : Int
     , warnLots : List LotCoord
+    , overlay : SimOverlay
     , time : Float
     , width : Int
     , height : Int
@@ -907,6 +939,7 @@ renderCityCanvas cfg =
                 , peers = cfg.peers
                 , mySlot = cfg.mySlot
                 , warnLots = cfg.warnLots
+                , overlay = cfg.overlay
                 , time = cfg.time
                 , width = w
                 , height = h
@@ -1004,6 +1037,7 @@ renderCityPreview cfg =
                 , peers = []
                 , mySlot = 0
                 , warnLots = []
+                , overlay = NoOverlay
                 , time = cfg.time
                 , width = w
                 , height = h
@@ -1352,6 +1386,108 @@ lotHighlightEntity city coord color borderWidth viewMat projMat =
         , modelMatrix = Mat4.makeTranslate3 center.x 0.0 center.z
         , u_color = color
         }
+
+
+lotTintEntity : CityGrid -> LotCoord -> Vec4 -> Mat4 -> Mat4 -> Entity
+lotTintEntity city coord color viewMat projMat =
+    let
+        center =
+            Bounds.lotWorldCenter city.cols city.rows coord
+    in
+    WebGL.entityWith
+        highlightSettings
+        flatVertexShader
+        flatFragmentShader
+        tintSlabMesh
+        { viewMatrix = viewMat
+        , projectionMatrix = projMat
+        , modelMatrix = Mat4.makeTranslate3 center.x 0.0 center.z
+        , u_color = color
+        }
+
+
+zoneTintColor : ElementCategory -> Maybe Vec4
+zoneTintColor category =
+    case category of
+        Residential ->
+            Just (vec4 0.13 0.77 0.37 0.35)
+
+        Commercial ->
+            Just (vec4 0.15 0.56 0.96 0.35)
+
+        Industrial ->
+            Just (vec4 0.96 0.62 0.04 0.35)
+
+        Road ->
+            Just (vec4 0.39 0.45 0.55 0.35)
+
+        Park ->
+            Just (vec4 0.06 0.73 0.51 0.35)
+
+        Waterfront ->
+            Just (vec4 0.02 0.71 0.83 0.35)
+
+        Civic ->
+            Nothing
+
+        Custom ->
+            Nothing
+
+
+buildOverlayEntities : CityGrid -> SimOverlay -> Mat4 -> Mat4 -> List Entity
+buildOverlayEntities city overlay viewMat projMat =
+    case overlay of
+        NoOverlay ->
+            []
+
+        ZoneTintOverlay ->
+            city.lots
+                |> Dict.toList
+                |> List.filterMap
+                    (\( ( r, c ), el ) ->
+                        if r >= 0 && c >= 0 && r < city.rows && c < city.cols then
+                            zoneTintColor el.category
+                                |> Maybe.map (\col -> lotTintEntity city (LotCoord r c) col viewMat projMat)
+
+                        else
+                            Nothing
+                    )
+
+        LandValueOverlay ->
+            List.range 0 (city.rows - 1)
+                |> List.concatMap
+                    (\r ->
+                        List.range 0 (city.cols - 1)
+                            |> List.filterMap
+                                (\c ->
+                                    let
+                                        lv =
+                                            Zones.landValueOf city ( r, c )
+
+                                        poll =
+                                            Zones.pollutionOf city ( r, c )
+                                    in
+                                    if lv > 0.05 then
+                                        let
+                                            alpha =
+                                                min 0.5 (0.16 + lv * 0.55)
+                                        in
+                                        Just (lotTintEntity city (LotCoord r c) (vec4 0.06 0.73 0.51 alpha) viewMat projMat)
+
+                                    else if lv < -0.05 || poll > 0.05 then
+                                        let
+                                            strength =
+                                                max (abs (min 0.0 lv)) poll
+
+                                            alpha =
+                                                min 0.5 (0.16 + strength * 0.55)
+                                        in
+                                        Just (lotTintEntity city (LotCoord r c) (vec4 0.94 0.27 0.27 alpha) viewMat projMat)
+
+                                    else
+                                        Nothing
+                                )
+                    )
 
 
 hexToVec4 : String -> Float -> Vec4

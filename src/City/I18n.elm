@@ -112,22 +112,50 @@ module City.I18n exposing
     , savedLocallyLabel
     , searchPartsPlaceholder
     , selectLotHint
+    , simActiveRulesHeading
+    , simBankruptNotice
+    , simBankruptcyDescription
+    , simBankruptcyHeading
     , simBudgetAfterLabel
     , simBudgetHeading
     , simCannotAffordNotice
+    , simContinueBadge
     , simDateLabel
     , simDateShort
+    , simDebtLabel
     , simDemandTooltip
     , simFundsLabel
     , simGridLockedHint
+    , simHistoryBudgetLabel
+    , simHistoryEmptyLabel
+    , simHistoryHeading
+    , simHistoryPopulationLabel
+    , simHostControlsClockLabel
+    , simLandValueLabel
+    , simLotIncomeLabel
+    , simMilestoneToast
     , simNetTooltip
+    , simNextMilestoneLabel
     , simNoResizeNotice
     , simNoRoadNotice
     , simNoRoomsNotice
     , simOccupantsLabel
     , simOverBudgetNotice
+    , simOverBudgetShort
+    , simOverlayLabel
     , simPerMonthSuffix
+    , simRezoningFeeLabel
+    , simRuleBankruptcyHint
+    , simRuleBankruptcyTitle
+    , simRuleLandValueHint
+    , simRuleLandValueTitle
+    , simRuleMilestonesHint
+    , simRuleMilestonesTitle
+    , simRuleRezoningFeeHint
+    , simRuleRezoningFeeTitle
+    , simRulesHeading
     , simSpeedLabel
+    , simTakeLoanButton
     , simUpkeepLabel
     , soundOffLabel
     , soundOnLabel
@@ -164,7 +192,7 @@ all other Brick Family applications.
 -}
 
 import City.Templates exposing (CityPreset(..))
-import City.Types exposing (BoundsIssue(..), Demand, ElementCategory(..), SimSpeed(..))
+import City.Types exposing (BoundsIssue(..), Demand, ElementCategory(..), SimOverlay(..), SimSpeed(..))
 import City.Zones exposing (Zone(..))
 import I18n exposing (Language(..))
 import Time exposing (Month(..))
@@ -1569,3 +1597,267 @@ fullscreenLabel lang active =
 
     else
         tr lang "Fullscreen" "Koko näyttö"
+
+
+{-| Heading for the opt-in Phase 4 Sim rules configuration panel.
+-}
+simRulesHeading : Language -> String
+simRulesHeading lang =
+    tr lang "Sim rules (optional)" "Kaupunkipelin säännöt (valinnaiset)"
+
+
+{-| Title for the land value & pollution opt-in rule.
+-}
+simRuleLandValueTitle : Language -> String
+simRuleLandValueTitle lang =
+    tr lang "Land value & pollution" "Tonttiarvo ja saasteet"
+
+
+{-| Short hint for the land value & pollution opt-in rule.
+-}
+simRuleLandValueHint : Language -> String
+simRuleLandValueHint lang =
+    tr lang "Parks and canals boost homes and shops; industry lowers value nearby." "Puistot ja kanavat nostavat asuntojen ja liikkeiden arvoa; teollisuus laskee sitä lähellä."
+
+
+{-| Title for the bankruptcy & bailout loan opt-in rule.
+-}
+simRuleBankruptcyTitle : Language -> String
+simRuleBankruptcyTitle lang =
+    tr lang "Bankruptcy" "Konkurssi"
+
+
+{-| Short hint for the bankruptcy & bailout loan opt-in rule.
+-}
+simRuleBankruptcyHint : Language -> String
+simRuleBankruptcyHint lang =
+    tr lang "6 months in debt freezes the city until you take a bailout loan." "6 kuukautta miinuksella pysäyttää kaupungin, kunnes otat pelastuslainan."
+
+
+{-| Title for the population milestones & grid unlocks opt-in rule.
+-}
+simRuleMilestonesTitle : Language -> String
+simRuleMilestonesTitle lang =
+    tr lang "Milestones & growth" "Virstanpylväät ja kasvu"
+
+
+{-| Short hint for the population milestones & grid unlocks opt-in rule.
+-}
+simRuleMilestonesHint : Language -> String
+simRuleMilestonesHint lang =
+    tr lang "Population goals award bonus studs and unlock larger grids." "Asukasmäärätavoitteet antavat lisänuppeja ja avaavat isommat ruudukot."
+
+
+{-| Title for the rezoning fee opt-in rule.
+-}
+simRuleRezoningFeeTitle : Language -> String
+simRuleRezoningFeeTitle lang =
+    tr lang "Rezoning fee" "Kaavamuutosmaksu"
+
+
+{-| Short hint for the rezoning fee opt-in rule.
+-}
+simRuleRezoningFeeHint : Language -> String
+simRuleRezoningFeeHint lang =
+    tr lang "Changing a built lot's zone type costs a fixed 50 studs fee." "Rakennetun tontin tyypin vaihtaminen maksaa kiinteät 50 nuppia."
+
+
+{-| Per-lot monthly tax income line shown in the lot inspector.
+-}
+simLotIncomeLabel : Language -> Int -> String
+simLotIncomeLabel lang hundredths =
+    let
+        whole =
+            hundredths // 100
+
+        frac =
+            modBy 100 (abs hundredths)
+
+        fracStr =
+            if frac < 10 then
+                "0" ++ String.fromInt frac
+
+            else
+                String.fromInt frac
+
+        formatted =
+            String.fromInt whole ++ "." ++ fracStr
+    in
+    tr lang
+        ("Taxes: +" ++ formatted ++ " studs/mo")
+        ("Verot: +" ++ formatted ++ " nuppia/kk")
+
+
+{-| Land value / pollution indicator shown in the lot inspector.
+-}
+simLandValueLabel : Language -> Float -> String
+simLandValueLabel lang value =
+    let
+        pct =
+            round (value * 100)
+    in
+    if pct >= 0 then
+        tr lang
+            ("Land value: +" ++ String.fromInt pct ++ "%")
+            ("Tonttiarvo: +" ++ String.fromInt pct ++ " %")
+
+    else
+        tr lang
+            ("Land value: " ++ String.fromInt pct ++ "%")
+            ("Tonttiarvo: " ++ String.fromInt pct ++ " %")
+
+
+{-| Rezoning fee line shown in the editor's brick value box.
+-}
+simRezoningFeeLabel : Language -> Int -> String
+simRezoningFeeLabel lang fee =
+    tr lang
+        ("Rezoning fee: +" ++ nupit lang fee)
+        ("Kaavamuutosmaksu: +" ++ nupit lang fee)
+
+
+{-| Short tooltip on the disabled Save button when over budget.
+-}
+simOverBudgetShort : Language -> Int -> String
+simOverBudgetShort lang missing =
+    tr lang
+        ("Over budget by " ++ nupit lang missing)
+        ("Yli kassan " ++ nupit lang missing)
+
+
+{-| Consecutive debt months indicator in the Sim HUD.
+-}
+simDebtLabel : Language -> Int -> Int -> String
+simDebtLabel lang months maxMonths =
+    tr lang
+        ("Debt " ++ String.fromInt months ++ "/" ++ String.fromInt maxMonths)
+        ("Velka " ++ String.fromInt months ++ "/" ++ String.fromInt maxMonths)
+
+
+{-| Heading of the bankruptcy modal.
+-}
+simBankruptcyHeading : Language -> String
+simBankruptcyHeading lang =
+    tr lang "City is bankrupt" "Kaupunki on konkurssissa"
+
+
+{-| Body copy of the bankruptcy modal.
+-}
+simBankruptcyDescription : Language -> Int -> String
+simBankruptcyDescription lang months =
+    tr lang
+        ("The city stayed in debt for " ++ String.fromInt months ++ " consecutive months. Time and building are paused until you accept a bailout loan or start a new city.")
+        ("Kaupunki pysyi miinuksella " ++ String.fromInt months ++ " kuukautta peräkkäin. Aika ja rakentaminen ovat pysähdyksissä, kunnes otat pelastuslainan tai aloitat uuden kaupungin.")
+
+
+{-| Bailout loan CTA button label.
+-}
+simTakeLoanButton : Language -> Int -> String
+simTakeLoanButton lang amount =
+    tr lang
+        ("Take bailout loan (+" ++ nupit lang amount ++ ")")
+        ("Ota pelastuslaina (+" ++ nupit lang amount ++ ")")
+
+
+{-| Notice when a player tries to build while bankrupt.
+-}
+simBankruptNotice : Language -> String
+simBankruptNotice lang =
+    tr lang
+        "City is bankrupt. Take a bailout loan to continue building."
+        "Kaupunki on konkurssissa. Ota pelastuslaina jatkaaksesi rakentamista."
+
+
+{-| Toast when reaching a population milestone.
+-}
+simMilestoneToast : Language -> Int -> Int -> Maybe Int -> String
+simMilestoneToast lang residents bonus unlocked =
+    let
+        unlockSuffix =
+            case unlocked of
+                Just size ->
+                    tr lang
+                        (" Grid expanded to " ++ String.fromInt size ++ "×" ++ String.fromInt size ++ "!")
+                        (" Ruudukko laajeni kokoon " ++ String.fromInt size ++ "×" ++ String.fromInt size ++ "!")
+
+                Nothing ->
+                    ""
+    in
+    tr lang
+        ("Milestone reached: " ++ String.fromInt residents ++ " residents! Bonus +" ++ nupit lang bonus ++ "." ++ unlockSuffix)
+        ("Virstanpylväs: " ++ String.fromInt residents ++ " asukasta! Bonus +" ++ nupit lang bonus ++ "." ++ unlockSuffix)
+
+
+{-| Progress line toward the next population milestone.
+-}
+simNextMilestoneLabel : Language -> Int -> Int -> Int -> String
+simNextMilestoneLabel lang current target bonus =
+    tr lang
+        ("Next milestone: " ++ String.fromInt current ++ "/" ++ String.fromInt target ++ " residents (+" ++ nupit lang bonus ++ ")")
+        ("Seuraava tavoite: " ++ String.fromInt current ++ "/" ++ String.fromInt target ++ " asukasta (+" ++ nupit lang bonus ++ ")")
+
+
+{-| Heading of the Sim history & rules modal.
+-}
+simHistoryHeading : Language -> String
+simHistoryHeading lang =
+    tr lang "City economy history" "Kaupungin taloushistoria"
+
+
+{-| Budget chart label in the history modal.
+-}
+simHistoryBudgetLabel : Language -> String
+simHistoryBudgetLabel lang =
+    tr lang "Budget (studs)" "Kassa (nupit)"
+
+
+{-| Population chart label in the history modal.
+-}
+simHistoryPopulationLabel : Language -> String
+simHistoryPopulationLabel lang =
+    tr lang "Population" "Asukkaat"
+
+
+{-| Empty chart hint before months have passed.
+-}
+simHistoryEmptyLabel : Language -> String
+simHistoryEmptyLabel lang =
+    tr lang "Let a few months pass to record history." "Anna muutaman kuukauden kulua, niin historia tallentuu."
+
+
+{-| Section heading for active optional rules in the history modal.
+-}
+simActiveRulesHeading : Language -> String
+simActiveRulesHeading lang =
+    tr lang "Active rules" "Käytössä olevat säännöt"
+
+
+{-| Label for a Sim map tint overlay mode.
+-}
+simOverlayLabel : Language -> SimOverlay -> String
+simOverlayLabel lang overlay =
+    case overlay of
+        NoOverlay ->
+            tr lang "Map overlay: off" "Karttakerros: pois"
+
+        ZoneTintOverlay ->
+            tr lang "Map overlay: zones" "Karttakerros: kaavat"
+
+        LandValueOverlay ->
+            tr lang "Map overlay: land value" "Karttakerros: tonttiarvo"
+
+
+{-| Tooltip for guests when the room host controls the Sim clock.
+-}
+simHostControlsClockLabel : Language -> String
+simHostControlsClockLabel lang =
+    tr lang "Host controls the clock" "Isäntä ohjaa kelloa"
+
+
+{-| Badge shown on the Continue City card for a saved Sim city.
+-}
+simContinueBadge : Language -> Int -> String
+simContinueBadge lang funds =
+    tr lang
+        ("City sim • " ++ nupit lang funds)
+        ("Kaupunkipeli • " ++ nupit lang funds)

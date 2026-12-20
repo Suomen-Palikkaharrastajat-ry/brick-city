@@ -150,10 +150,13 @@ Balance numbers live only in `SimConfig`, so tuning doesn't touch the logic.
 3. **Zones at work** (done): capacity, road access, residents and jobs moving
    in and out, taxes, upkeep, RCI meters, lot inspector details, red frames
    on zone lots with no road. Zone colour tints are left for later.
-4. **Neighbours and balance**: land value, pollution, parks; bankruptcy;
-   population milestones and grid unlocks; rezoning fee; history graphs; tune `SimConfig` by playing.
-5. **Multiplayer** (later): shared budget run by the room's host; the host's
-   clock is authoritative and `SimState` goes with snapshots in `city-sync.js`.
+4. **Neighbours and balance** (done, opt-in): land value, pollution, parks; bankruptcy
+   with bailout loans; population milestones and grid unlocks; rezoning fee; history
+   graphs; optional rule toggles shown when City sim mode is selected in the main menu.
+   (All four rules default to off so the Phase 3 game stays unchanged unless enabled.)
+5. **Multiplayer** (done): shared budget run by the room's host; the host's
+   clock is authoritative, guest lot updates are validated/charged by the host's
+   Elm engine, and `SimState` travels atomically with snapshots in `city-sync.js`.
 
 Each phase ships on its own and keeps Sandbox unchanged.
 

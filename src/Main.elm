@@ -32,7 +32,7 @@ import City.Render as Render
 import City.Sim as Sim
 import City.Stats as Stats
 import City.Templates as Templates exposing (CityPreset(..), Template)
-import City.Types exposing (CityGrid, CityRoom, GameMode(..), LotCoord, LotElement, RoomConnection(..), RoomRole(..), SimSpeed, ViewMode(..), hashLdrawText)
+import City.Types exposing (CityGrid, CityRoom, GameMode(..), LotCoord, LotElement, RoomConnection(..), RoomRole(..), SimOverlay(..), SimRules, SimSpeed, ViewMode(..), hashLdrawText)
 import Dict exposing (Dict)
 import EmbeddedParts
 import Game.FrameGuard as FrameGuard exposing (FrameGuard)
@@ -157,6 +157,8 @@ type alias Model =
     , settleSeconds : Float
     , partsPending : Bool
     , menuSimMode : Bool
+    , menuSimRules : SimRules
+    , simOverlay : SimOverlay
     , simCarry : Float
     }
 
@@ -183,7 +185,10 @@ type Msg
     | ContinueSavedCity
     | StartNewCity
     | MenuSetSimMode Bool
+    | MenuSetSimRules SimRules
     | SetSimSpeed SimSpeed
+    | CycleSimOverlay
+    | TakeSimLoan
     | ReturnToMainMenu
     | MenuHostRoom
     | EnterRoomCity
@@ -438,6 +443,8 @@ init flags =
             , settleSeconds = 0
             , partsPending = False
             , menuSimMode = False
+            , menuSimRules = Sim.defaultRules
+            , simOverlay = NoOverlay
             , simCarry = 0
             }
 
@@ -661,8 +668,8 @@ update msg model =
         ( next, cmd )
 
 
-{-| Refuse actions a Sim city doesn't allow yet: resizing the grid (it grows
-with milestones in a later phase) and shared rooms (solo first).
+{-| Refuse actions a Sim city doesn't allow: resizing beyond milestone unlocks,
+or guests overriding the host's clock or loan.
 -}
 simGuard : Msg -> Model -> Maybe ( Model, Cmd Msg )
 simGuard msg model =
@@ -672,22 +679,40 @@ simGuard msg model =
     in
     case msg of
         ResizeGrid size ->
-            if Sim.isSim model.city && Bounds.clampGridSize size /= model.city.cols then
-                refuse CityI18n.simNoResizeNotice
+            case Sim.simState model.city of
+                Just state ->
+                    let
+                        clamped =
+                            Bounds.clampGridSize size
+
+                        canExpand =
+                            state.rules.milestones
+                                && model.room.role
+                                /= RoomGuest
+                                && clamped
+                                > model.city.cols
+                                && clamped
+                                <= Sim.maxUnlockedGridSize state
+                    in
+                    if clamped /= model.city.cols && not canExpand then
+                        refuse CityI18n.simNoResizeNotice
+
+                    else
+                        Nothing
+
+                Nothing ->
+                    Nothing
+
+        SetSimSpeed _ ->
+            if Sim.isSim model.city && model.room.role == RoomGuest then
+                Just ( { model | toast = Just ( CityI18n.simHostControlsClockLabel model.language, 3.0 ) }, Cmd.none )
 
             else
                 Nothing
 
-        HostRoom ->
-            if Sim.isSim model.city then
-                refuse CityI18n.simNoRoomsNotice
-
-            else
-                Nothing
-
-        MenuHostRoom ->
-            if Sim.isSim (displayedMenuCity model) then
-                refuse CityI18n.simNoRoomsNotice
+        TakeSimLoan ->
+            if Sim.isSim model.city && model.room.role == RoomGuest then
+                Just ( { model | toast = Just ( CityI18n.simHostControlsClockLabel model.language, 3.0 ) }, Cmd.none )
 
             else
                 Nothing
@@ -703,14 +728,30 @@ simGuard msg model =
             Nothing
 
 
+{-| Build the new city configured on the main menu (Sandbox or Sim with opt-in rules).
+-}
+configuredNewCity : Model -> CityGrid
+configuredNewCity model =
+    if model.menuSimMode then
+        Templates.cityFromPreset model.language model.menuPreset model.menuCityName Sim.config.simGridSize
+            |> (\c -> { c | mode = Sim (Sim.newStateWithRules model.menuSimRules) })
+
+    else
+        Templates.cityFromPreset model.language model.menuPreset model.menuCityName model.menuGridSize
+
+
 {-| Run a Sim city's clock while its city view is in front: not in the
-editor, the menu or an open dialog. Saves the city every few months.
+editor, the menu or an open dialog, and not as a room guest (host is
+authoritative). Saves every few months and broadcasts ticks in hosted rooms.
 -}
 tickSim : Float -> Model -> ( Model, Cmd Msg )
 tickSim dt model =
     case model.city.mode of
         Sim state ->
-            if model.viewMode == CityPage && model.openModal == NoModal then
+            if model.room.role == RoomGuest then
+                ( model, Cmd.none )
+
+            else if model.viewMode == CityPage && model.openModal == NoModal then
                 let
                     ran =
                         Sim.runClock dt model.simCarry model.city state
@@ -718,14 +759,88 @@ tickSim dt model =
                     oldCity =
                         model.city
 
-                    ticked =
-                        { model | simCarry = ran.carry, city = { oldCity | mode = Sim ran.state } }
-                in
-                if ran.months > 0 && modBy 3 ran.state.month < ran.months then
-                    persistLocalCity ticked
+                    newMilestones =
+                        Sim.newlyReachedMilestones state ran.state
 
-                else
-                    ( ticked, Cmd.none )
+                    unlockedSize =
+                        Sim.maxUnlockedGridSize ran.state
+
+                    grewGrid =
+                        unlockedSize > oldCity.cols
+
+                    nextCity =
+                        { oldCity
+                            | mode = Sim ran.state
+                            , cols =
+                                if grewGrid then
+                                    unlockedSize
+
+                                else
+                                    oldCity.cols
+                            , rows =
+                                if grewGrid then
+                                    unlockedSize
+
+                                else
+                                    oldCity.rows
+                            , version =
+                                if grewGrid then
+                                    oldCity.version + 1
+
+                                else
+                                    oldCity.version
+                        }
+
+                    justBankrupt =
+                        not state.bankrupt && ran.state.bankrupt
+
+                    nextToast =
+                        case List.reverse newMilestones of
+                            m :: _ ->
+                                Just ( CityI18n.simMilestoneToast model.language m.residents m.bonus m.unlockGridSize, 6.0 )
+
+                            [] ->
+                                model.toast
+
+                    ticked =
+                        { model
+                            | simCarry = ran.carry
+                            , city = nextCity
+                            , toast = nextToast
+                        }
+
+                    milestoneSfx =
+                        if not (List.isEmpty newMilestones) then
+                            sfxCmd "join"
+
+                        else if justBankrupt then
+                            sfxCmd "error"
+
+                        else
+                            Cmd.none
+
+                    ( afterMesh, meshCmd ) =
+                        if grewGrid then
+                            refreshCityMeshes ticked
+
+                        else
+                            ( ticked, Cmd.none )
+
+                    ( persisted, saveCmd ) =
+                        if ran.months > 0 && (modBy 3 ran.state.month < ran.months || not (List.isEmpty newMilestones) || justBankrupt) then
+                            persistLocalCity afterMesh
+
+                        else
+                            ( afterMesh, Cmd.none )
+
+                    syncCmd =
+                        if model.room.role == RoomHost && ran.months > 0 then
+                            Ports.sendCitySnapshot (Persistence.encodeCityValue persisted.city)
+
+                        else
+                            Cmd.none
+                in
+                ( persisted, Cmd.batch [ meshCmd, saveCmd, syncCmd, milestoneSfx ] )
 
             else
                 ( model, Cmd.none )
@@ -1136,6 +1251,9 @@ updatePage msg model =
             else
                 ( switched, sfxCmd "rotate" )
 
+        MenuSetSimRules rules ->
+            ( { model | menuSimRules = rules }, sfxCmd "rotate" )
+
         SetSimSpeed speed ->
             case model.city.mode of
                 Sim state ->
@@ -1146,7 +1264,49 @@ updatePage msg model =
                         ( persisted, saveCmd ) =
                             persistLocalCity { model | city = { oldCity | mode = Sim { state | speed = speed } } }
                     in
-                    ( persisted, Cmd.batch [ saveCmd, sfxCmd "rotate" ] )
+                    ( persisted, Cmd.batch [ saveCmd, syncFullIfInRoom persisted, sfxCmd "rotate" ] )
+
+                Sandbox ->
+                    ( model, Cmd.none )
+
+        CycleSimOverlay ->
+            let
+                hasLandValue =
+                    Sim.simState model.city
+                        |> Maybe.map (.rules >> .landValue)
+                        |> Maybe.withDefault False
+
+                nextOverlay =
+                    case model.simOverlay of
+                        NoOverlay ->
+                            ZoneTintOverlay
+
+                        ZoneTintOverlay ->
+                            if hasLandValue then
+                                LandValueOverlay
+
+                            else
+                                NoOverlay
+
+                        LandValueOverlay ->
+                            NoOverlay
+            in
+            ( { model | simOverlay = nextOverlay }, sfxCmd "rotate" )
+
+        TakeSimLoan ->
+            case model.city.mode of
+                Sim state ->
+                    let
+                        oldCity =
+                            model.city
+
+                        nextState =
+                            Sim.takeBailoutLoan state
+
+                        ( persisted, saveCmd ) =
+                            persistLocalCity { model | city = { oldCity | mode = Sim nextState } }
+                    in
+                    ( persisted, Cmd.batch [ saveCmd, syncFullIfInRoom persisted, sfxCmd "save" ] )
 
                 Sandbox ->
                     ( model, Cmd.none )
@@ -1257,12 +1417,7 @@ updatePage msg model =
         StartNewCity ->
             let
                 newCity =
-                    if model.menuSimMode then
-                        Templates.cityFromPreset model.language model.menuPreset model.menuCityName Sim.config.simGridSize
-                            |> (\c -> { c | mode = Sim Sim.newState })
-
-                    else
-                        Templates.cityFromPreset model.language model.menuPreset model.menuCityName model.menuGridSize
+                    configuredNewCity model
 
                 leaveCmd =
                     if model.room.role /= LocalSolo then
@@ -1335,7 +1490,12 @@ updatePage msg model =
         MenuHostRoom ->
             let
                 hostCity =
-                    displayedMenuCity model
+                    case ( model.menuPreviewSource, model.savedCity ) of
+                        ( PreviewSaved, Just saved ) ->
+                            saved.city
+
+                        _ ->
+                            configuredNewCity model
 
                 cleanName =
                     cleanBuilderName model.room.myName
@@ -1867,30 +2027,61 @@ updatePage msg model =
             case Decode.decodeValue Persistence.decodeCityValue raw of
                 Ok remoteCity ->
                     let
-                        -- Shared rooms are free build only (solo-first Sim mode).
-                        nextCity =
-                            { remoteCity | mode = Sandbox }
+                        oldCity =
+                            model.city
+
+                        switchingFromMenu =
+                            model.viewMode == MainMenuPage && model.room.role == RoomGuest
+
+                        dimsChanged =
+                            remoteCity.cols /= oldCity.cols || remoteCity.rows /= oldCity.rows
+
+                        lotsChanged =
+                            remoteCity.lots /= oldCity.lots
 
                         nextViewMode =
-                            if model.viewMode == MainMenuPage && model.room.role == RoomGuest then
+                            if switchingFromMenu then
                                 CityPage
 
                             else
                                 model.viewMode
 
+                        nextCamera =
+                            if switchingFromMenu || dimsChanged || remoteCity.cityName /= oldCity.cityName then
+                                Render.resetCameraForCity remoteCity model.viewportHeight
+
+                            else
+                                model.camera
+
+                        nextSelected =
+                            if switchingFromMenu || dimsChanged then
+                                openingLot model (defaultLotSelection remoteCity)
+
+                            else
+                                model.selectedLot
+
+                        nextBuilder =
+                            model.builder
+                                |> Maybe.map (Build.setBudget (Sim.simState remoteCity |> Maybe.map .funds))
+
                         updated =
                             { model
-                                | city = nextCity
-                                , camera = Render.resetCameraForCity nextCity model.viewportHeight
-                                , selectedLot = openingLot model (defaultLotSelection nextCity)
+                                | city = remoteCity
+                                , camera = nextCamera
+                                , selectedLot = nextSelected
                                 , viewMode = nextViewMode
+                                , builder = nextBuilder
                             }
 
                         ( persisted, saveCmd ) =
                             persistLocalCity updated
 
                         ( refreshed, fetchCmd ) =
-                            refreshCityMeshes persisted
+                            if switchingFromMenu || dimsChanged || lotsChanged then
+                                refreshCityMeshes persisted
+
+                            else
+                                ( persisted, Cmd.none )
                     in
                     ( refreshed, Cmd.batch [ fetchCmd, saveCmd ] )
 
@@ -1908,33 +2099,73 @@ updatePage msg model =
 
                                 Nothing ->
                                     True
+
+                        inBounds =
+                            upd.row >= 0 && upd.col >= 0 && upd.row < model.city.rows && upd.col < model.city.cols
+
+                        applyRemote oldCity nextMode =
+                            let
+                                nextLots =
+                                    case upd.element of
+                                        Just el ->
+                                            Dict.insert ( upd.row, upd.col ) el oldCity.lots
+
+                                        Nothing ->
+                                            Dict.remove ( upd.row, upd.col ) oldCity.lots
+
+                                nextCity =
+                                    { oldCity | lots = nextLots, mode = nextMode, version = oldCity.version + 1 }
+
+                                ( persisted, saveCmd ) =
+                                    persistLocalCity { model | city = nextCity }
+
+                                ( refreshed, fetchCmd ) =
+                                    refreshCityMeshes persisted
+                            in
+                            ( refreshed, fetchCmd, saveCmd )
                     in
-                    if validLot then
-                        let
-                            oldCity =
-                                model.city
+                    case model.city.mode of
+                        Sim state ->
+                            if model.room.role == RoomHost then
+                                if validLot && inBounds && not state.bankrupt then
+                                    let
+                                        cost =
+                                            Sim.totalLotChangeCost state (Dict.get ( upd.row, upd.col ) model.city.lots) upd.element
+                                    in
+                                    case Sim.tryCharge cost state of
+                                        Sim.Charged charged ->
+                                            let
+                                                ( refreshed, fetchCmd, saveCmd ) =
+                                                    applyRemote model.city (Sim charged)
+                                            in
+                                            ( refreshed, Cmd.batch [ fetchCmd, saveCmd, syncFullIfInRoom refreshed ] )
 
-                            nextLots =
-                                case upd.element of
-                                    Just el ->
-                                        Dict.insert ( upd.row, upd.col ) el oldCity.lots
+                                        Sim.CannotAfford _ ->
+                                            ( model, syncFullIfInRoom model )
 
-                                    Nothing ->
-                                        Dict.remove ( upd.row, upd.col ) oldCity.lots
+                                else
+                                    ( model, syncFullIfInRoom model )
 
-                            nextCity =
-                                { oldCity | lots = nextLots, version = oldCity.version + 1 }
+                            else if validLot && inBounds then
+                                let
+                                    ( refreshed, fetchCmd, saveCmd ) =
+                                        applyRemote model.city model.city.mode
+                                in
+                                ( refreshed, Cmd.batch [ fetchCmd, saveCmd ] )
 
-                            ( persisted, saveCmd ) =
-                                persistLocalCity { model | city = nextCity }
+                            else
+                                ( model, Cmd.none )
 
-                            ( refreshed, fetchCmd ) =
-                                refreshCityMeshes persisted
-                        in
-                        ( refreshed, Cmd.batch [ fetchCmd, saveCmd ] )
+                        Sandbox ->
+                            if validLot then
+                                let
+                                    ( refreshed, fetchCmd, saveCmd ) =
+                                        applyRemote model.city Sandbox
+                                in
+                                ( refreshed, Cmd.batch [ fetchCmd, saveCmd ] )
 
-                    else
-                        ( model, Cmd.none )
+                            else
+                                ( model, Cmd.none )
 
                 Err _ ->
                     ( model, Cmd.none )
@@ -1944,8 +2175,16 @@ updatePage msg model =
 
         LoadStarterCity ->
             let
-                nextCity =
+                baseStarter =
                     Templates.defaultStarterCity model.language
+
+                nextCity =
+                    case model.city.mode of
+                        Sim state ->
+                            { baseStarter | mode = Sim (Sim.newStateWithRules state.rules) }
+
+                        Sandbox ->
+                            baseStarter
 
                 updated =
                     { model
@@ -1965,8 +2204,16 @@ updatePage msg model =
 
         NewEmptyCity ->
             let
-                nextCity =
+                baseEmpty =
                     Templates.blankCity (CityI18n.title model.language) model.city.cols model.city.rows
+
+                nextCity =
+                    case model.city.mode of
+                        Sim state ->
+                            { baseEmpty | mode = Sim (Sim.newStateWithRules state.rules) }
+
+                        Sandbox ->
+                            baseEmpty
 
                 updated =
                     { model
@@ -2496,6 +2743,9 @@ handleGamepadUpdate raw model =
                         if edges.b then
                             update (ToggleModal NoModal) m1
 
+                        else if modalTab == SimHistoryModal then
+                            ( m1, Cmd.none )
+
                         else if edges.lb || edges.rb then
                             let
                                 nextTab =
@@ -2692,8 +2942,11 @@ defaultLotSelection city =
 openEditorForLot : LotCoord -> Model -> ( Model, Cmd Msg )
 openEditorForLot coord model =
     let
+        existing =
+            Dict.get ( coord.row, coord.col ) model.city.lots
+
         initial =
-            case Dict.get ( coord.row, coord.col ) model.city.lots of
+            case existing of
                 Just el ->
                     { name = el.name
                     , category = el.category
@@ -2708,6 +2961,13 @@ openEditorForLot coord model =
                     , document = Templates.emptyBaseplateDocument 71
                     }
 
+        rezoningFee =
+            if Maybe.map (.rules >> .rezoningFee) (Sim.simState model.city) == Just True then
+                Sim.config.rezoningFee
+
+            else
+                0
+
         ( buildModel, buildCmd ) =
             Build.init
                 { ldrawBase = model.ldrawBase
@@ -2720,7 +2980,19 @@ openEditorForLot coord model =
                 coord
                 initial
     in
-    ( { model | viewMode = LotEditorPage, builder = Just (buildModel |> Build.setXboxConnected (Gamepad.isConnected model.gamepad) |> Build.setBudget (simBudget model)) }
+    ( { model
+        | viewMode = LotEditorPage
+        , builder =
+            Just
+                (buildModel
+                    |> Build.setXboxConnected (Gamepad.isConnected model.gamepad)
+                    |> Build.setSimContext
+                        { budget = simBudget model
+                        , wasBuilt = existing /= Nothing
+                        , rezoningFee = rezoningFee
+                        }
+                )
+      }
     , Cmd.batch [ Cmd.map BuildMsg buildCmd, Ports.sendLotFocus (Persistence.encodeLotFocus (Just coord)) ]
     )
 
@@ -2729,22 +3001,28 @@ applyLocalLotChange : LotCoord -> Maybe LotElement -> Model -> String -> ( Model
 applyLocalLotChange coord maybeEl model sfxName =
     case model.city.mode of
         Sim state ->
-            let
-                cost =
-                    Sim.lotChangeCost (Dict.get ( coord.row, coord.col ) model.city.lots) maybeEl
-            in
-            case Sim.tryCharge cost state of
-                Sim.Charged charged ->
-                    let
-                        oldCity =
-                            model.city
-                    in
-                    commitLotChange coord maybeEl { model | city = { oldCity | mode = Sim charged } } sfxName
+            if state.rules.bankruptcy && state.bankrupt then
+                ( { model | toast = Just ( CityI18n.simBankruptNotice model.language, 4.0 ) }
+                , sfxCmd "error"
+                )
 
-                Sim.CannotAfford need ->
-                    ( { model | toast = Just ( CityI18n.simCannotAffordNotice model.language need.cost need.funds, 4.0 ) }
-                    , sfxCmd "error"
-                    )
+            else
+                let
+                    cost =
+                        Sim.totalLotChangeCost state (Dict.get ( coord.row, coord.col ) model.city.lots) maybeEl
+                in
+                case Sim.tryCharge cost state of
+                    Sim.Charged charged ->
+                        let
+                            oldCity =
+                                model.city
+                        in
+                        commitLotChange coord maybeEl { model | city = { oldCity | mode = Sim charged } } sfxName
+
+                    Sim.CannotAfford need ->
+                        ( { model | toast = Just ( CityI18n.simCannotAffordNotice model.language need.cost need.funds, 4.0 ) }
+                        , sfxCmd "error"
+                        )
 
         Sandbox ->
             commitLotChange coord maybeEl model sfxName
@@ -2777,7 +3055,10 @@ commitLotChange coord maybeEl model sfxName =
             refreshCityMeshes persisted
 
         syncCmd =
-            if refreshed.room.role /= LocalSolo then
+            if refreshed.room.role == RoomHost && Sim.isSim refreshed.city then
+                Ports.sendCitySnapshot (Persistence.encodeCityValue refreshed.city)
+
+            else if refreshed.room.role /= LocalSolo then
                 Ports.sendLotUpdate (Persistence.encodeLotUpdate coord maybeEl)
 
             else
@@ -2883,6 +3164,7 @@ view model =
                 , gridSize = model.menuGridSize
                 , preset = model.menuPreset
                 , simMode = model.menuSimMode
+                , simRules = model.menuSimRules
                 , room = model.room
                 , roomCodeInput = model.roomCodeInput
                 , builderName = model.room.myName
@@ -2901,6 +3183,7 @@ view model =
                 , onCityNameChanged = MenuCityNameChanged
                 , onSelectGridSize = MenuPickGridSize
                 , onSetSimMode = MenuSetSimMode
+                , onSetSimRules = MenuSetSimRules
                 , onSelectPreset = MenuPickPreset
                 , onSetPreviewSource = MenuSetPreviewSource
                 , onStartNewCity = StartNewCity
@@ -2947,6 +3230,7 @@ view model =
                 , xboxConnected = Gamepad.isConnected model.gamepad
                 , templateCursor = model.templateCursor
                 , modalCursor = model.modalCursor
+                , simOverlay = model.simOverlay
                 , actions =
                     { onOpenMainMenu = ReturnToMainMenu
                     , onCityNameChanged = CityNameChanged
@@ -2987,6 +3271,8 @@ view model =
                     , onToggleMute = ToggleMute
                     , onNoOp = CityViewNoOp
                     , onSetSimSpeed = SetSimSpeed
+                    , onCycleSimOverlay = CycleSimOverlay
+                    , onTakeSimLoan = TakeSimLoan
                     }
                 }
 

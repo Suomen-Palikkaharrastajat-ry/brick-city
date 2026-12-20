@@ -2,6 +2,9 @@ module City.Zones exposing
     ( Zone(..)
     , capacity
     , hasRoadAccess
+    , landValueFactor
+    , landValueOf
+    , pollutionOf
     , roadAccessSet
     , upkeep
     , zoneOf
@@ -161,3 +164,114 @@ roadAccessSet city =
 hasRoadAccess : CityGrid -> ( Int, Int ) -> Bool
 hasRoadAccess city key =
     Set.member key (roadAccessSet city)
+
+
+{-| Manhattan distance between two lot coordinates.
+-}
+manhattan : ( Int, Int ) -> ( Int, Int ) -> Int
+manhattan ( r1, c1 ) ( r2, c2 ) =
+    abs (r1 - r2) + abs (c1 - c2)
+
+
+{-| Industrial pollution affecting lot `(r, c)` from in-grid industrial lots at
+Manhattan distance 1 (`0.35`) and 2 (`0.15`), clamped to `0.0..1.0`.
+-}
+pollutionOf : CityGrid -> ( Int, Int ) -> Float
+pollutionOf city key =
+    city.lots
+        |> Dict.foldl
+            (\otherKey el acc ->
+                if el.category == Industrial && inGrid city otherKey then
+                    case manhattan key otherKey of
+                        1 ->
+                            acc + 0.35
+
+                        2 ->
+                            acc + 0.15
+
+                        _ ->
+                            acc
+
+                else
+                    acc
+            )
+            0.0
+        |> clamp 0.0 1.0
+
+
+{-| Land value modifier for a lot from nearby parks, canals, industry and (for
+commercial lots) nearby residential neighbours. Applies only to `Residential`
+and `Commercial` lots; returns `0.0` for industrial and non-zone lots.
+Clamped to `-0.6..0.6`.
+-}
+landValueOf : CityGrid -> ( Int, Int ) -> Float
+landValueOf city key =
+    case Dict.get key city.lots |> Maybe.andThen zoneOf of
+        Just targetZone ->
+            if targetZone == IndustrialZone then
+                0.0
+
+            else
+                city.lots
+                    |> Dict.foldl
+                        (\otherKey el acc ->
+                            if not (inGrid city otherKey) then
+                                acc
+
+                            else
+                                let
+                                    dist =
+                                        manhattan key otherKey
+
+                                    delta =
+                                        case ( el.category, dist ) of
+                                            ( Park, 1 ) ->
+                                                0.25
+
+                                            ( Park, 2 ) ->
+                                                0.1
+
+                                            ( Waterfront, 1 ) ->
+                                                0.2
+
+                                            ( Waterfront, 2 ) ->
+                                                0.08
+
+                                            ( Industrial, 1 ) ->
+                                                -0.35
+
+                                            ( Industrial, 2 ) ->
+                                                -0.15
+
+                                            ( Residential, 1 ) ->
+                                                if targetZone == CommercialZone then
+                                                    0.15
+
+                                                else
+                                                    0.0
+
+                                            ( Residential, 2 ) ->
+                                                if targetZone == CommercialZone then
+                                                    0.05
+
+                                                else
+                                                    0.0
+
+                                            _ ->
+                                                0.0
+                                in
+                                acc + delta
+                        )
+                        0.0
+                    |> clamp -0.6 0.6
+
+        Nothing ->
+            0.0
+
+
+{-| Tax and desirability multiplier derived from `landValueOf`: `1.0 + landValue`,
+so `0.4..1.6` for residential and commercial lots and `1.0` for everything else.
+-}
+landValueFactor : CityGrid -> ( Int, Int ) -> Float
+landValueFactor city key =
+    1.0 + landValueOf city key

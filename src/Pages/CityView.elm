@@ -28,7 +28,7 @@ import City.Mesh exposing (MeshCache)
 import City.Render as Render
 import City.Sim as Sim
 import City.Templates as Templates exposing (Template)
-import City.Types exposing (CityGrid, CityRoom, CityStats, ElementCategory(..), GameMode(..), LotCoord, LotElement, RoomConnection(..), RoomRole(..), SimSpeed(..), SimState)
+import City.Types exposing (CityGrid, CityRoom, CityStats, ElementCategory(..), GameMode(..), LotCoord, LotElement, RoomConnection(..), RoomRole(..), SimOverlay(..), SimSpeed(..), SimState)
 import City.Zones as Zones
 import DesignTokens.Colors as Brand
 import Dict
@@ -47,6 +47,7 @@ import Pages.MainMenu as MainMenu
 import QRCode
 import Render.Camera as Camera exposing (Camera, Navigation(..))
 import Set
+import Svg
 import Svg.Attributes as SvgAttr
 import UI.CameraGlobe as CameraGlobe
 
@@ -57,6 +58,7 @@ type CityMenuModal
     = NoModal
     | CollabModal
     | CityFileModal
+    | SimHistoryModal
 
 
 {-| Camera viewing mode selectable from the bottom-center action bar.
@@ -109,6 +111,8 @@ type alias Actions msg =
     , onToggleMute : msg
     , onNoOp : msg
     , onSetSimSpeed : SimSpeed -> msg
+    , onCycleSimOverlay : msg
+    , onTakeSimLoan : msg
     }
 
 
@@ -139,6 +143,7 @@ viewCity :
     , xboxConnected : Bool
     , templateCursor : Int
     , modalCursor : Int
+    , simOverlay : SimOverlay
     , actions : Actions msg
     }
     -> Html msg
@@ -153,6 +158,12 @@ viewCity cfg =
 
             else
                 OrbitMode
+
+        isSimCity =
+            Sim.isSim cfg.city
+
+        isGuest =
+            cfg.room.role == RoomGuest
     in
     div
         [ Attr.class "hud-scope fixed inset-0 overflow-hidden bg-brand text-white font-sans select-none"
@@ -167,6 +178,7 @@ viewCity cfg =
             , peers = cfg.room.peers
             , mySlot = cfg.room.mySlot
             , warnLots = noRoadLots cfg.city
+            , overlay = cfg.simOverlay
             , time = cfg.time
             , width = cfg.width
             , height = cfg.height
@@ -183,12 +195,12 @@ viewCity cfg =
         , topHud cfg.city.cityName cfg.room cfg.stats cfg.audioMuted cfg.language cfg.xboxConnected cfg.actions
         , case cfg.city.mode of
             Sim state ->
-                simHud cfg.language state cfg.actions
+                simHud cfg.language state isGuest cfg.simOverlay cfg.actions
 
             Sandbox ->
                 text ""
-        , Lazy.lazy3 walkBanner cfg.language (cfg.camera.navigation == Walk) cfg.xboxConnected
-        , Lazy.lazy toastView cfg.toast
+        , walkBanner cfg.language (cfg.camera.navigation == Walk) cfg.xboxConnected isSimCity
+        , toastView cfg.toast isSimCity
         , case cfg.selectedLot of
             Just coord ->
                 lotInspectorCard cfg.city coord (cfg.clipboard /= Nothing) cfg.showLotTemplates cfg.room cfg.language cfg.xboxConnected cfg.templateCursor cfg.actions
@@ -200,6 +212,14 @@ viewCity cfg =
         , case cfg.openModal of
             NoModal ->
                 text ""
+
+            SimHistoryModal ->
+                case cfg.city.mode of
+                    Sim state ->
+                        simHistoryModal cfg.language cfg.city state cfg.xboxConnected cfg.actions
+
+                    Sandbox ->
+                        text ""
 
             modalTab ->
                 cityMenuOverlay
@@ -214,6 +234,16 @@ viewCity cfg =
                     , actions = cfg.actions
                     }
                     modalTab
+        , case cfg.city.mode of
+            Sim state ->
+                if state.rules.bankruptcy && state.bankrupt then
+                    simBankruptcyModal cfg.language cfg.city state isGuest cfg.actions
+
+                else
+                    text ""
+
+            Sandbox ->
+                text ""
         ]
 
 
@@ -447,28 +477,39 @@ statsPill lang stats =
 
 {-| Budget, date and clock speed of a Sim city, under the top bar.
 -}
-simHud : Language -> SimState -> Actions msg -> Html msg
-simHud lang state actions =
+simHud : Language -> SimState -> Bool -> SimOverlay -> Actions msg -> Html msg
+simHud lang state isGuest simOverlay actions =
     let
+        clockDisabled =
+            isGuest || (state.rules.bankruptcy && state.bankrupt)
+
         speedButton speed icon =
             let
                 active =
                     state.speed == speed
+
+                tip =
+                    if isGuest then
+                        T.simHostControlsClockLabel lang
+
+                    else
+                        T.simSpeedLabel lang speed
             in
             button
                 [ Attr.type_ "button"
                 , onClick (actions.onSetSimSpeed speed)
-                , Attr.title (T.simSpeedLabel lang speed)
-                , Attr.attribute "aria-label" (T.simSpeedLabel lang speed)
+                , Attr.disabled clockDisabled
+                , Attr.title tip
+                , Attr.attribute "aria-label" tip
                 , Attr.attribute "aria-pressed" (boolAttr active)
                 , Attr.attribute "data-testid" ("sim-speed-" ++ Sim.speedToString speed)
                 , Attr.class
-                    ("touch-target inline-flex items-center justify-center min-w-7 sm:min-w-8 h-8 px-1 sm:px-1.5 rounded-full text-[11px] font-extrabold cursor-pointer transition-colors "
+                    ("touch-target inline-flex items-center justify-center min-w-7 sm:min-w-8 h-8 px-1 sm:px-1.5 rounded-full text-[11px] font-extrabold transition-colors disabled:opacity-40 disabled:cursor-not-allowed "
                         ++ (if active then
-                                "bg-brand-yellow text-brand"
+                                "bg-brand-yellow text-brand cursor-pointer"
 
                             else
-                                "text-slate-200 hover:bg-white/10"
+                                "text-slate-200 hover:bg-white/10 cursor-pointer"
                            )
                     )
                 ]
@@ -482,6 +523,12 @@ simHud lang state actions =
 
         funds =
             T.nupit lang state.funds
+
+        overlayTip =
+            T.simOverlayLabel lang simOverlay
+
+        overlayActive =
+            simOverlay /= NoOverlay
 
         divider =
             span [ Attr.class "hidden sm:block w-px h-3.5 bg-white/15 shrink-0" ] []
@@ -510,6 +557,15 @@ simHud lang state actions =
                 , span [ Attr.class "hidden sm:inline" ] [ text funds ]
                 ]
             , netBadge lang state
+            , if state.rules.bankruptcy && state.monthsInDebt > 0 && not state.bankrupt then
+                span
+                    [ Attr.class "px-1.5 py-0.5 rounded-full bg-rose-500/25 border border-rose-400/50 text-[10px] font-mono font-bold text-rose-200"
+                    , Attr.attribute "data-testid" "sim-debt-warning"
+                    ]
+                    [ text (T.simDebtLabel lang state.monthsInDebt Sim.config.bankruptcyMonths) ]
+
+              else
+                text ""
             , divider
             , demandMeters lang state.demand
             , divider
@@ -529,6 +585,33 @@ simHud lang state actions =
                 , speedButton Fast (text "2×")
                 , speedButton Fastest (text "4×")
                 ]
+            , button
+                [ Attr.type_ "button"
+                , onClick actions.onCycleSimOverlay
+                , Attr.title overlayTip
+                , Attr.attribute "aria-label" overlayTip
+                , Attr.attribute "aria-pressed" (boolAttr overlayActive)
+                , Attr.attribute "data-testid" "sim-overlay-toggle"
+                , Attr.class
+                    ("touch-target inline-flex items-center justify-center w-8 h-8 rounded-full cursor-pointer transition-colors "
+                        ++ (if overlayActive then
+                                "bg-sky-500/30 text-sky-200"
+
+                            else
+                                "text-slate-300 hover:bg-white/10"
+                           )
+                    )
+                ]
+                [ iconOf FeatherIcons.layers ]
+            , button
+                [ Attr.type_ "button"
+                , onClick (actions.onToggleModal SimHistoryModal)
+                , Attr.title (T.simHistoryHeading lang)
+                , Attr.attribute "aria-label" (T.simHistoryHeading lang)
+                , Attr.attribute "data-testid" "sim-history-button"
+                , Attr.class "touch-target inline-flex items-center justify-center w-8 h-8 rounded-full text-slate-300 hover:bg-white/10 cursor-pointer transition-colors"
+                ]
+                [ iconOf FeatherIcons.barChart2 ]
             ]
         ]
 
@@ -663,9 +746,35 @@ simLotDetails lang city coord el =
             in
             case Zones.zoneOf el of
                 Just zone ->
+                    let
+                        incomePct =
+                            Sim.lotIncomeHundredths city state key el
+
+                        landVal =
+                            Zones.landValueOf city key
+                    in
                     div [ Attr.class "flex flex-col gap-1", Attr.attribute "data-testid" "lot-sim-details" ]
                         [ p [ Attr.class "text-[11px] font-mono font-bold text-slate-100" ]
                             [ text (T.simOccupantsLabel lang zone (Sim.occupantsOn state key el) (Zones.capacity el)) ]
+                        , p [ Attr.class "text-[11px] font-mono text-emerald-300", Attr.attribute "data-testid" "lot-sim-income" ]
+                            [ text (T.simLotIncomeLabel lang incomePct) ]
+                        , if state.rules.landValue && zone /= Zones.IndustrialZone && abs landVal >= 0.05 then
+                            p
+                                [ Attr.class
+                                    ("text-[11px] font-mono "
+                                        ++ (if landVal >= 0 then
+                                                "text-emerald-300"
+
+                                            else
+                                                "text-rose-300"
+                                           )
+                                    )
+                                , Attr.attribute "data-testid" "lot-land-value"
+                                ]
+                                [ text (T.simLandValueLabel lang landVal) ]
+
+                          else
+                            text ""
                         , if Zones.hasRoadAccess city key then
                             text ""
 
@@ -691,11 +800,19 @@ simLotDetails lang city coord el =
             text ""
 
 
-walkBanner : Language -> Bool -> Bool -> Html msg
-walkBanner lang isWalk xboxConnected =
+walkBanner : Language -> Bool -> Bool -> Bool -> Html msg
+walkBanner lang isWalk xboxConnected isSimCity =
     if isWalk then
         div
-            [ Attr.class "absolute top-24 lg:top-16 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-[0.4em] px-[1.3em] py-[0.4em] rounded-full bg-slate-900/85 backdrop-blur-md border border-brand-yellow/45 text-brand-yellow hud-notice-text font-bold shadow-lg pointer-events-none whitespace-nowrap max-w-[calc(100%-2rem)] truncate"
+            [ Attr.class
+                ("absolute left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-[0.4em] px-[1.3em] py-[0.4em] rounded-full bg-slate-900/85 backdrop-blur-md border border-brand-yellow/45 text-brand-yellow hud-notice-text font-bold shadow-lg pointer-events-none whitespace-nowrap max-w-[calc(100%-2rem)] truncate "
+                    ++ (if isSimCity then
+                            "top-[9.75rem] lg:top-[7.25rem]"
+
+                        else
+                            "top-24 lg:top-16"
+                       )
+                )
             ]
             (if xboxConnected then
                 [ XboxHints.badgeScaled BtnLS
@@ -712,14 +829,22 @@ walkBanner lang isWalk xboxConnected =
         text ""
 
 
-toastView : Maybe String -> Html msg
-toastView maybeToast =
+toastView : Maybe String -> Bool -> Html msg
+toastView maybeToast isSimCity =
     case maybeToast of
         Just msg ->
             div
                 [ Attr.attribute "role" "status"
                 , Attr.attribute "data-testid" "city-toast"
-                , Attr.class "absolute top-24 lg:top-16 left-1/2 -translate-x-1/2 z-30 w-max max-w-[calc(100%-2rem)] px-[1.3em] py-[0.4em] rounded-full bg-slate-900/90 backdrop-blur-md border border-brand-yellow/60 text-brand-yellow text-center hud-notice-text font-bold shadow-xl pointer-events-none"
+                , Attr.class
+                    ("absolute left-1/2 -translate-x-1/2 z-30 w-max max-w-[calc(100%-2rem)] px-[1.3em] py-[0.4em] rounded-full bg-slate-900/90 backdrop-blur-md border border-brand-yellow/60 text-brand-yellow text-center hud-notice-text font-bold shadow-xl pointer-events-none "
+                        ++ (if isSimCity then
+                                "top-[9.75rem] lg:top-[7.25rem]"
+
+                            else
+                                "top-24 lg:top-16"
+                           )
+                    )
                 ]
                 [ text msg ]
 
@@ -1257,18 +1382,31 @@ cityFilesPanel city stats lang xboxConnected modalCursor actions =
                         let
                             active =
                                 city.cols == size
+
+                            locked =
+                                case Sim.simState city of
+                                    Just state ->
+                                        if state.rules.milestones then
+                                            size > Sim.maxUnlockedGridSize state || size < city.cols
+
+                                        else
+                                            size /= city.cols
+
+                                    Nothing ->
+                                        False
                         in
                         button
                             [ Attr.type_ "button"
                             , onClick (actions.onResizeGrid size)
+                            , Attr.disabled (locked && not active)
                             , Attr.attribute "data-testid" ("grid-size-" ++ String.fromInt size)
                             , Attr.class
-                                ("px-2.5 py-1 rounded-full text-xs font-mono font-bold cursor-pointer transition-all "
+                                ("px-2.5 py-1 rounded-full text-xs font-mono font-bold transition-all disabled:opacity-35 disabled:cursor-not-allowed "
                                     ++ (if active then
-                                            "bg-brand-yellow text-brand"
+                                            "bg-brand-yellow text-brand cursor-pointer"
 
                                         else
-                                            "bg-white/10 text-slate-300 hover:bg-white/20"
+                                            "bg-white/10 text-slate-300 hover:bg-white/20 cursor-pointer"
                                        )
                                 )
                             ]
@@ -1473,6 +1611,198 @@ collabPanel room roomCodeInput lang baseUrl xboxConnected modalCursor actions =
                     [ text (T.joinRoomButton lang) ]
                 ]
             ]
+
+
+simHistoryModal : Language -> CityGrid -> SimState -> Bool -> Actions msg -> Html msg
+simHistoryModal lang city state xboxConnected actions =
+    let
+        budgetSeries =
+            List.reverse state.history
+
+        popSeries =
+            List.reverse state.popHistory
+
+        popNow =
+            Sim.population city state
+
+        ruleChip active label =
+            span
+                [ Attr.class
+                    ("px-2 py-0.5 rounded-full text-[10px] font-bold border "
+                        ++ (if active then
+                                "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+
+                            else
+                                "bg-white/5 border-white/10 text-slate-500"
+                           )
+                    )
+                ]
+                [ text label ]
+    in
+    div
+        [ Attr.class "fixed inset-0 z-40 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
+        , Attr.attribute "data-testid" "sim-history-modal"
+        , onClick (actions.onToggleModal NoModal)
+        ]
+        [ div
+            [ Attr.class "w-full max-w-md p-5 rounded-3xl bg-slate-900/95 backdrop-blur-xl border border-white/15 shadow-2xl flex flex-col gap-3.5"
+            , Html.Events.stopPropagationOn "click" (Decode.succeed ( actions.onNoOp, True ))
+            ]
+            [ div [ Attr.class "flex items-center justify-between gap-2" ]
+                [ span [ Attr.class "text-sm font-extrabold text-white" ] [ text (T.simHistoryHeading lang) ]
+                , button
+                    [ Attr.type_ "button"
+                    , onClick (actions.onToggleModal NoModal)
+                    , Attr.title (T.tr lang "Close" "Sulje")
+                    , Attr.attribute "aria-label" (T.tr lang "Close" "Sulje")
+                    , Attr.class "touch-target w-8 h-8 flex items-center justify-center rounded-full bg-white/10 text-slate-300 cursor-pointer hover:bg-white/20"
+                    ]
+                    [ XboxHints.smallHintOrIcon xboxConnected BtnB (FeatherIcons.x |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml []) ]
+                ]
+            , viewHistoryChart lang (T.simHistoryBudgetLabel lang) "#f2cd37" budgetSeries
+            , viewHistoryChart lang (T.simHistoryPopulationLabel lang) "#38bdf8" popSeries
+            , if state.rules.milestones then
+                case Sim.nextMilestone state of
+                    Just next ->
+                        p [ Attr.class "text-[11px] font-mono text-amber-200", Attr.attribute "data-testid" "sim-next-milestone" ]
+                            [ text (T.simNextMilestoneLabel lang popNow next.residents next.bonus) ]
+
+                    Nothing ->
+                        text ""
+
+              else
+                text ""
+            , div [ Attr.class "flex flex-col gap-1.5 pt-2 border-t border-white/10" ]
+                [ span [ Attr.class "text-[10px] font-bold uppercase tracking-wider text-slate-400" ]
+                    [ text (T.simActiveRulesHeading lang) ]
+                , div [ Attr.class "flex flex-wrap gap-1.5" ]
+                    [ ruleChip state.rules.landValue (T.simRuleLandValueTitle lang)
+                    , ruleChip state.rules.bankruptcy (T.simRuleBankruptcyTitle lang)
+                    , ruleChip state.rules.milestones (T.simRuleMilestonesTitle lang)
+                    , ruleChip state.rules.rezoningFee (T.simRuleRezoningFeeTitle lang)
+                    ]
+                ]
+            ]
+        ]
+
+
+viewHistoryChart : Language -> String -> String -> List Int -> Html msg
+viewHistoryChart lang title strokeColor values =
+    let
+        w =
+            320.0
+
+        h =
+            72.0
+
+        pad =
+            6.0
+
+        latestText =
+            case List.reverse values of
+                latest :: _ ->
+                    String.fromInt latest
+
+                [] ->
+                    "—"
+
+        chartBody =
+            case values of
+                [] ->
+                    p [ Attr.class "text-[11px] text-slate-400 py-4 text-center" ]
+                        [ text (T.simHistoryEmptyLabel lang) ]
+
+                _ ->
+                    let
+                        minVal =
+                            List.minimum values |> Maybe.withDefault 0 |> toFloat
+
+                        maxVal =
+                            List.maximum values |> Maybe.withDefault 1 |> toFloat
+
+                        spanVal =
+                            max 1.0 (maxVal - minVal)
+
+                        count =
+                            List.length values
+
+                        pointAt i v =
+                            let
+                                x =
+                                    if count <= 1 then
+                                        w / 2.0
+
+                                    else
+                                        pad + (toFloat i / toFloat (count - 1)) * (w - pad * 2.0)
+
+                                y =
+                                    (h - pad) - ((toFloat v - minVal) / spanVal) * (h - pad * 2.0)
+                            in
+                            String.fromFloat x ++ "," ++ String.fromFloat y
+
+                        pts =
+                            values
+                                |> List.indexedMap pointAt
+                                |> String.join " "
+                    in
+                    Svg.svg
+                        [ SvgAttr.viewBox ("0 0 " ++ String.fromFloat w ++ " " ++ String.fromFloat h)
+                        , SvgAttr.class "w-full h-18"
+                        , Attr.attribute "role" "img"
+                        , Attr.attribute "aria-label" title
+                        ]
+                        [ Svg.polyline
+                            [ SvgAttr.fill "none"
+                            , SvgAttr.stroke strokeColor
+                            , SvgAttr.strokeWidth "2.5"
+                            , SvgAttr.strokeLinejoin "round"
+                            , SvgAttr.strokeLinecap "round"
+                            , SvgAttr.points pts
+                            ]
+                            []
+                        ]
+    in
+    div [ Attr.class "p-3 rounded-2xl bg-slate-950/70 border border-white/10 flex flex-col gap-1" ]
+        [ div [ Attr.class "flex items-center justify-between text-xs" ]
+            [ span [ Attr.class "font-semibold text-slate-300" ] [ text title ]
+            , span [ Attr.class "font-mono font-bold text-white" ] [ text latestText ]
+            ]
+        , chartBody
+        ]
+
+
+simBankruptcyModal : Language -> CityGrid -> SimState -> Bool -> Actions msg -> Html msg
+simBankruptcyModal lang city state isGuest actions =
+    div
+        [ Attr.class "fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+        , Attr.attribute "data-testid" "sim-bankruptcy-modal"
+        ]
+        [ div [ Attr.class "w-full max-w-sm p-5 rounded-3xl bg-slate-900 border-2 border-rose-500/70 shadow-2xl flex flex-col gap-3.5 text-center" ]
+            [ span [ Attr.class "mx-auto w-11 h-11 rounded-full bg-rose-500/20 text-rose-300 flex items-center justify-center" ]
+                [ FeatherIcons.alertTriangle |> FeatherIcons.withSize 22 |> FeatherIcons.toHtml [] ]
+            , p [ Attr.class "text-base font-extrabold text-white" ] [ text (T.simBankruptcyHeading lang) ]
+            , p [ Attr.class "text-xs text-slate-300 leading-relaxed" ]
+                [ text (T.simBankruptcyDescription lang state.monthsInDebt) ]
+            , p [ Attr.class "text-[11px] font-mono text-slate-400" ]
+                [ text (T.statPopulation lang ++ ": " ++ String.fromInt (Sim.population city state) ++ " • " ++ T.nupit lang state.funds) ]
+            , div [ Attr.class "flex flex-col gap-2 pt-1" ]
+                [ button
+                    [ Attr.type_ "button"
+                    , onClick actions.onTakeSimLoan
+                    , Attr.disabled isGuest
+                    , Attr.attribute "data-testid" "sim-take-loan-button"
+                    , Attr.class "touch-target h-11 px-4 rounded-2xl bg-brand-yellow text-brand text-xs font-black cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    ]
+                    [ text (T.simTakeLoanButton lang Sim.config.bailoutLoan) ]
+                , button
+                    [ Attr.type_ "button"
+                    , onClick actions.onOpenMainMenu
+                    , Attr.class "touch-target h-10 px-4 rounded-2xl bg-white/10 hover:bg-white/15 text-slate-200 text-xs font-bold cursor-pointer"
+                    ]
+                    [ text (T.menuButton lang) ]
+                ]
+            ]
+        ]
 
 
 boolAttr : Bool -> String

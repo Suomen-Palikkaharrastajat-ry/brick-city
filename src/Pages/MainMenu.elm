@@ -31,7 +31,7 @@ import City.Render as Render
 import City.Sim as Sim
 import City.Stats as Stats
 import City.Templates as Templates exposing (CityPreset(..))
-import City.Types exposing (CityGrid, CityRoom, CityStats, RoomConnection(..), RoomRole(..))
+import City.Types exposing (CityGrid, CityRoom, CityStats, RoomConnection(..), RoomRole(..), SimRules)
 import Component.Navbar as Navbar
 import DesignTokens.Colors as Brand
 import Dict
@@ -110,6 +110,7 @@ type alias MainMenuViewData =
     , gridSize : Int
     , preset : CityPreset
     , simMode : Bool
+    , simRules : SimRules
     , room : CityRoom
     , roomCodeInput : String
     , builderName : String
@@ -133,6 +134,7 @@ type alias MainMenuActions msg =
     , onCityNameChanged : String -> msg
     , onSelectGridSize : Int -> msg
     , onSetSimMode : Bool -> msg
+    , onSetSimRules : SimRules -> msg
     , onSelectPreset : CityPreset -> msg
     , onSetPreviewSource : PreviewSource -> msg
     , onStartNewCity : msg
@@ -558,6 +560,16 @@ viewContinueCard lang zone saved xboxConnected focused onContinue =
         [ div [ Attr.class "flex flex-col gap-1.5 min-w-0" ]
             [ span [ Attr.class "text-[11px] font-black uppercase tracking-widest text-brand-yellow" ]
                 [ text (T.savedCityBadge lang) ]
+            , case Sim.simState saved.city of
+                Just state ->
+                    span
+                        [ Attr.class "self-start px-2 py-0.5 rounded-full bg-brand-yellow/15 border border-brand-yellow/40 text-[10px] font-mono font-bold text-brand-yellow"
+                        , Attr.attribute "data-testid" "continue-city-sim-badge"
+                        ]
+                        [ text (T.simContinueBadge lang state.funds) ]
+
+                Nothing ->
+                    text ""
             , h2 [ Attr.class "text-lg sm:text-xl font-extrabold text-white truncate" ]
                 [ text saved.city.cityName ]
             , div [ Attr.class "flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300" ]
@@ -704,6 +716,11 @@ viewNewCityPanelParts data actions =
                     )
                 ]
             , viewGameModePicker lang data.simMode actions.onSetSimMode
+            , if data.simMode then
+                viewSimRulesPicker lang data.simRules actions.onSetSimRules
+
+              else
+                text ""
             , div [ Attr.class "flex flex-col gap-1.5" ]
                 [ div [ Attr.class "flex items-center justify-between gap-2" ]
                     [ span [ Attr.class "text-xs font-bold uppercase tracking-wider text-slate-300" ]
@@ -790,6 +807,74 @@ viewGameModePicker lang simMode onSet =
         , div [ Attr.class "grid grid-cols-2 gap-2" ]
             [ option False FeatherIcons.box (T.gameModeSandbox lang) (T.gameModeSandboxHint lang)
             , option True FeatherIcons.disc (T.gameModeSim lang) (T.gameModeSimHint lang)
+            ]
+        ]
+
+
+viewSimRulesPicker : Language -> SimRules -> (SimRules -> msg) -> Html msg
+viewSimRulesPicker lang rules onSet =
+    let
+        toggle testId active title hint nextRules =
+            button
+                [ Attr.type_ "button"
+                , onClick (onSet nextRules)
+                , Attr.attribute "aria-pressed" (boolStr active)
+                , Attr.attribute "data-testid" testId
+                , Attr.class
+                    ("flex flex-col items-start gap-0.5 p-2 rounded-xl border text-left cursor-pointer focus-visible:ring-2 focus-visible:ring-brand-yellow focus-visible:outline-none transition-all "
+                        ++ (if active then
+                                "bg-emerald-500/15 border-emerald-400/70 text-white"
+
+                            else
+                                "bg-slate-900/65 border-white/10 text-slate-300 hover:border-white/30"
+                           )
+                    )
+                ]
+                [ span [ Attr.class "inline-flex items-center gap-1.5 text-[11px] font-extrabold leading-tight" ]
+                    [ span
+                        [ Attr.class
+                            ("w-2 h-2 rounded-full shrink-0 "
+                                ++ (if active then
+                                        "bg-emerald-400"
+
+                                    else
+                                        "bg-slate-600"
+                                   )
+                            )
+                        ]
+                        []
+                    , text title
+                    ]
+                , span [ Attr.class "text-[10px] text-slate-400 leading-snug" ] [ text hint ]
+                ]
+    in
+    div
+        [ Attr.class "flex flex-col gap-1.5 p-2.5 rounded-xl bg-slate-950/50 border border-brand-yellow/25"
+        , Attr.attribute "data-testid" "sim-rules-config"
+        ]
+        [ span [ Attr.class "text-[11px] font-bold uppercase tracking-wider text-brand-yellow" ]
+            [ text (T.simRulesHeading lang) ]
+        , div [ Attr.class "grid grid-cols-1 sm:grid-cols-2 gap-1.5" ]
+            [ toggle "sim-rule-land-value"
+                rules.landValue
+                (T.simRuleLandValueTitle lang)
+                (T.simRuleLandValueHint lang)
+                { rules | landValue = not rules.landValue }
+            , toggle "sim-rule-bankruptcy"
+                rules.bankruptcy
+                (T.simRuleBankruptcyTitle lang)
+                (T.simRuleBankruptcyHint lang)
+                { rules | bankruptcy = not rules.bankruptcy }
+            , toggle "sim-rule-milestones"
+                rules.milestones
+                (T.simRuleMilestonesTitle lang)
+                (T.simRuleMilestonesHint lang)
+                { rules | milestones = not rules.milestones }
+            , toggle "sim-rule-rezoning-fee"
+                rules.rezoningFee
+                (T.simRuleRezoningFeeTitle lang)
+                (T.simRuleRezoningFeeHint lang)
+                { rules | rezoningFee = not rules.rezoningFee }
             ]
         ]
 

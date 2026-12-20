@@ -31,6 +31,7 @@ import City.Types
         , PeerPresence
         , RoomConnection(..)
         , RoomRole(..)
+        , SimRules
         , SimSpeed(..)
         , SimState
         , categoryFromString
@@ -102,6 +103,16 @@ withMode mode fields =
             fields ++ [ ( "sim", encodeSimState state ) ]
 
 
+encodeSimRules : SimRules -> Encode.Value
+encodeSimRules rules =
+    Encode.object
+        [ ( "landValue", Encode.bool rules.landValue )
+        , ( "bankruptcy", Encode.bool rules.bankruptcy )
+        , ( "milestones", Encode.bool rules.milestones )
+        , ( "rezoningFee", Encode.bool rules.rezoningFee )
+        ]
+
+
 encodeSimState : SimState -> Encode.Value
 encodeSimState state =
     Encode.object
@@ -109,6 +120,7 @@ encodeSimState state =
         , ( "month", Encode.int state.month )
         , ( "speed", Encode.string (Sim.speedToString state.speed) )
         , ( "history", Encode.list Encode.int state.history )
+        , ( "popHistory", Encode.list Encode.int state.popHistory )
         , ( "lots"
           , Encode.object
                 (Dict.toList state.lots
@@ -132,20 +144,43 @@ encodeSimState state =
           )
         , ( "lastIncome", Encode.int state.lastIncome )
         , ( "lastUpkeep", Encode.int state.lastUpkeep )
+        , ( "rules", encodeSimRules state.rules )
+        , ( "monthsInDebt", Encode.int state.monthsInDebt )
+        , ( "bankrupt", Encode.bool state.bankrupt )
+        , ( "milestones", Encode.list Encode.string state.reachedMilestones )
         ]
+
+
+andMap : Decoder a -> Decoder (a -> b) -> Decoder b
+andMap =
+    Decode.map2 (|>)
+
+
+decodeSimRules : Decoder SimRules
+decodeSimRules =
+    Decode.map4 SimRules
+        (optionalField "landValue" Decode.bool False)
+        (optionalField "bankruptcy" Decode.bool False)
+        (optionalField "milestones" Decode.bool False)
+        (optionalField "rezoningFee" Decode.bool False)
 
 
 decodeSimState : Decoder SimState
 decodeSimState =
-    Decode.map8 SimState
-        (Decode.field "funds" Decode.int)
-        (optionalField "month" (Decode.map (max 0) Decode.int) 0)
-        (optionalField "speed" (Decode.map Sim.speedFromString Decode.string) Normal)
-        (optionalField "history" (Decode.list Decode.int) [])
-        (optionalField "lots" decodeSimLots Dict.empty)
-        (optionalField "demand" decodeDemand Sim.newState.demand)
-        (optionalField "lastIncome" Decode.int 0)
-        (optionalField "lastUpkeep" Decode.int 0)
+    Decode.succeed SimState
+        |> andMap (Decode.field "funds" Decode.int)
+        |> andMap (optionalField "month" (Decode.map (max 0) Decode.int) 0)
+        |> andMap (optionalField "speed" (Decode.map Sim.speedFromString Decode.string) Normal)
+        |> andMap (optionalField "history" (Decode.list Decode.int) [])
+        |> andMap (optionalField "popHistory" (Decode.list Decode.int) [])
+        |> andMap (optionalField "lots" decodeSimLots Dict.empty)
+        |> andMap (optionalField "demand" decodeDemand Sim.newState.demand)
+        |> andMap (optionalField "lastIncome" Decode.int 0)
+        |> andMap (optionalField "lastUpkeep" Decode.int 0)
+        |> andMap (optionalField "rules" decodeSimRules Sim.defaultRules)
+        |> andMap (optionalField "monthsInDebt" (Decode.map (max 0) Decode.int) 0)
+        |> andMap (optionalField "bankrupt" Decode.bool False)
+        |> andMap (optionalField "milestones" (Decode.list Decode.string) [])
 
 
 decodeSimLots : Decoder (Dict.Dict ( Int, Int ) LotSim)

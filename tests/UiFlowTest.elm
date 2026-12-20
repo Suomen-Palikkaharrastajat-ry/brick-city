@@ -15,9 +15,10 @@ import City.Editor as Editor exposing (PartDrawer(..))
 import City.I18n as T
 import City.Mesh as Mesh
 import City.Render as Render
+import City.Sim as Sim
 import City.Stats as Stats
 import City.Templates as Templates
-import City.Types exposing (CityGrid, CityRoom, CityStats, ElementCategory(..), LotCoord, LotElement, RoomConnection(..), RoomRole(..))
+import City.Types exposing (CityGrid, CityRoom, CityStats, ElementCategory(..), GameMode(..), LotCoord, LotElement, RoomConnection(..), RoomRole(..), SimOverlay(..))
 import Dict
 import Expect
 import Game.Quality exposing (QualityTier(..))
@@ -130,6 +131,8 @@ mockActions =
     , onToggleMute = NoOp
     , onNoOp = NoOp
     , onSetSimSpeed = \_ -> NoOp
+    , onCycleSimOverlay = NoOp
+    , onTakeSimLoan = NoOp
     }
 
 
@@ -158,6 +161,7 @@ mockCityViewData :
     , xboxConnected : Bool
     , templateCursor : Int
     , modalCursor : Int
+    , simOverlay : SimOverlay
     , actions : CityView.Actions TestMsg
     }
 mockCityViewData =
@@ -196,6 +200,7 @@ mockCityViewData =
     , xboxConnected = False
     , templateCursor = 0
     , modalCursor = 0
+    , simOverlay = NoOverlay
     , actions = mockActions
     }
 
@@ -236,6 +241,7 @@ offlineCityViewData :
     , xboxConnected : Bool
     , templateCursor : Int
     , modalCursor : Int
+    , simOverlay : SimOverlay
     , actions : CityView.Actions TestMsg
     }
 offlineCityViewData =
@@ -774,5 +780,74 @@ suite =
                             , Query.find [ Selector.attribute (Attr.attribute "data-testid" "builder-notice") ]
                                 >> Query.has [ Selector.class "hud-notice-text" ]
                             ]
+            ]
+        , describe "Sim mode HUD, history chart, bankruptcy modal, and disabled Save"
+            [ test "Sim HUD renders budget, date, demand, overlay toggle, and history button" <|
+                \_ ->
+                    let
+                        baseCity =
+                            mockCityViewData.city
+
+                        simCity =
+                            { baseCity | mode = Sim Sim.newState }
+                    in
+                    CityView.viewCity { mockCityViewData | city = simCity }
+                        |> Query.fromHtml
+                        |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "sim-hud") ]
+                        |> Expect.all
+                            [ Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-funds") ]
+                            , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-date") ]
+                            , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-demand") ]
+                            , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-overlay-toggle") ]
+                            , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-history-button") ]
+                            ]
+            , test "Sim history modal renders SVG polyline charts" <|
+                \_ ->
+                    let
+                        baseCity =
+                            mockCityViewData.city
+
+                        s0 =
+                            Sim.newState
+
+                        simCity =
+                            { baseCity | mode = Sim { s0 | history = [ 2100, 2050, 2000 ], popHistory = [ 24, 18, 12 ] } }
+                    in
+                    CityView.viewCity { mockCityViewData | city = simCity, openModal = SimHistoryModal }
+                        |> Query.fromHtml
+                        |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "sim-history-modal") ]
+                        |> Query.findAll [ Selector.tag "polyline" ]
+                        |> Query.count (Expect.equal 2)
+            , test "bankruptcy modal renders bailout loan button when bankrupt" <|
+                \_ ->
+                    let
+                        baseCity =
+                            mockCityViewData.city
+
+                        s0 =
+                            Sim.newState
+
+                        rules =
+                            { landValue = False, bankruptcy = True, milestones = False, rezoningFee = False }
+
+                        simCity =
+                            { baseCity | mode = Sim { s0 | rules = rules, bankrupt = True, monthsInDebt = 6, funds = -20 } }
+                    in
+                    CityView.viewCity { mockCityViewData | city = simCity }
+                        |> Query.fromHtml
+                        |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "sim-bankruptcy-modal") ]
+                        |> Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-take-loan-button") ]
+            , test "editor Save button is disabled when over budget" <|
+                \_ ->
+                    let
+                        m =
+                            initBuildWith (Templates.emptyBaseplateDocument 71)
+                                |> Build.setBudget (Just 5)
+                                |> (\b -> Tuple.first (updateModel (Build.ApplyTemplate Templates.microHouse) b))
+                    in
+                    Build.view m
+                        |> Query.fromHtml
+                        |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "save-lot-button") ]
+                        |> Query.has [ Selector.disabled True ]
             ]
         ]

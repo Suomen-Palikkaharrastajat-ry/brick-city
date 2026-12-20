@@ -8,9 +8,10 @@ import City.Bounds as Bounds
 import City.I18n as CityI18n
 import City.Mesh as Mesh
 import City.Render as Render
+import City.Sim as Sim
 import City.Stats as Stats
 import City.Templates as Templates exposing (CityPreset(..))
-import City.Types exposing (CityGrid, CityRoom, RoomConnection(..), RoomRole(..))
+import City.Types exposing (CityGrid, CityRoom, GameMode(..), RoomConnection(..), RoomRole(..))
 import Dict
 import Expect
 import Game.Quality exposing (QualityMode(..), QualityTier(..))
@@ -60,6 +61,7 @@ testActions =
     , onCityNameChanged = CityNameChangedMsg
     , onSelectGridSize = SelectGridSizeMsg
     , onSetSimMode = \_ -> NoOp
+    , onSetSimRules = \_ -> NoOp
     , onSelectPreset = SelectPresetMsg
     , onSetPreviewSource = SetPreviewSourceMsg
     , onStartNewCity = StartNewCityMsg
@@ -134,6 +136,7 @@ baseViewData =
     , newCityName = "Testikaupunki"
     , gridSize = 4
     , simMode = False
+    , simRules = Sim.defaultRules
     , preset = GridMetropolis
     , room = soloRoom
     , roomCodeInput = ""
@@ -529,5 +532,41 @@ suite =
                                 q
                                     |> Query.has [ Selector.attribute (Attr.attribute "data-testid" "menu-leave-room-button") ]
                             ]
+            , test "hides opt-in Sim rules panel in Free build mode and shows all 4 toggles in City sim mode" <|
+                \_ ->
+                    Expect.all
+                        [ \_ ->
+                            MainMenu.view baseViewData testActions
+                                |> Query.fromHtml
+                                |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "new-city-panel") ]
+                                |> Query.hasNot [ Selector.attribute (Attr.attribute "data-testid" "sim-rules-config") ]
+                        , \_ ->
+                            MainMenu.view { baseViewData | simMode = True } testActions
+                                |> Query.fromHtml
+                                |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "sim-rules-config") ]
+                                |> Expect.all
+                                    [ Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-rule-land-value") ]
+                                    , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-rule-bankruptcy") ]
+                                    , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-rule-milestones") ]
+                                    , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-rule-rezoning-fee") ]
+                                    ]
+                        ]
+                        ()
+            , test "Continue City card shows a Sim badge for a saved Sim city" <|
+                \_ ->
+                    let
+                        simCity =
+                            { mockCity | mode = Sim Sim.newState }
+
+                        dataWithSimSaved =
+                            { baseViewData
+                                | savedCity = Just { city = simCity, savedAt = Nothing }
+                                , previewSource = PreviewSaved
+                            }
+                    in
+                    MainMenu.view dataWithSimSaved testActions
+                        |> Query.fromHtml
+                        |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "continue-city-sim-badge") ]
+                        |> Query.has [ Selector.text "2000" ]
             ]
         ]

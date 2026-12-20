@@ -13,6 +13,8 @@ module City.Types exposing
     , PeerPresence
     , RoomConnection(..)
     , RoomRole(..)
+    , SimOverlay(..)
+    , SimRules
     , SimSpeed(..)
     , SimState
     , ViewMode(..)
@@ -206,15 +208,38 @@ type SimSpeed
     | Fastest
 
 
+{-| Opt-in Phase 4 rules chosen when starting a Sim city (all default `False`).
+-}
+type alias SimRules =
+    { landValue : Bool
+    , bankruptcy : Bool
+    , milestones : Bool
+    , rezoningFee : Bool
+    }
+
+
+{-| Optional 3D map tint overlay in Sim mode.
+-}
+type SimOverlay
+    = NoOverlay
+    | ZoneTintOverlay
+    | LandValueOverlay
+
+
 {-| Saved state of a Sim city.
 
   - `funds`: money in nupit (studs); may go below zero later, with upkeep
   - `month`: months since the city was founded (0 = January of year 1)
   - `speed`: clock speed, kept so a reloaded city resumes as it was
   - `history`: funds at the end of each month, newest first, capped
+  - `popHistory`: residents at the end of each month, newest first, capped
   - `lots`: residents or jobs on each zone lot (see `LotSim`)
   - `demand`: the RCI demand meters, -1 to 1, from the last month
   - `lastIncome`, `lastUpkeep`: taxes and upkeep booked last month
+  - `rules`: opt-in Phase 4 rules enabled for this city
+  - `monthsInDebt`: consecutive months spent below zero funds
+  - `bankrupt`: whether the city has gone bankrupt (until a bailout loan)
+  - `reachedMilestones`: IDs of population milestones already awarded
 
 -}
 type alias SimState =
@@ -222,10 +247,15 @@ type alias SimState =
     , month : Int
     , speed : SimSpeed
     , history : List Int
+    , popHistory : List Int
     , lots : Dict ( Int, Int ) LotSim
     , demand : Demand
     , lastIncome : Int
     , lastUpkeep : Int
+    , rules : SimRules
+    , monthsInDebt : Int
+    , bankrupt : Bool
+    , reachedMilestones : List String
     }
 
 
