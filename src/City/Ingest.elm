@@ -16,17 +16,13 @@ links (`Studio.UrlPayload`), and raw `.ldr`/`.mpd` text, strictly enforcing
 
 -}
 
-import Base64
 import City.Bounds as Bounds
 import City.Types exposing (BoundsIssue, CityGrid, LotCoord)
 import Dict
-import Flate
+import Game.BuildLoad as BuildLoad
 import LDraw.Document as Document exposing (Document)
-import LDraw.Writer as Writer
 import Math.Matrix4 as Mat4
 import Math.Vector3 as Vec3
-import Studio.HashPayload as HashPayload
-import Studio.UrlPayload as UrlPayload
 
 
 {-| A decoded element document and display title.
@@ -41,46 +37,18 @@ type alias DecodedElement =
 -}
 decodeElementInput : Maybe (List Int) -> String -> Result String DecodedElement
 decodeElementInput maybeBytes rawInput =
-    let
-        trimmed =
-            String.trim rawInput
-    in
-    case maybeBytes |> Maybe.andThen HashPayload.decodeBytes of
-        Just payload ->
-            Ok { document = payload.document, title = modelTitle payload.document }
+    case BuildLoad.decodeDocument maybeBytes rawInput of
+        Ok doc ->
+            Ok { document = doc, title = modelTitle doc }
 
-        Nothing ->
-            if String.isEmpty trimmed then
-                Err "Paste a build link or LDraw text first."
+        Err BuildLoad.EmptyInput ->
+            Err "Paste a build link or LDraw text first."
 
-            else if isRawLdrText trimmed then
-                let
-                    doc =
-                        Document.parse trimmed
-                in
-                Ok { document = doc, title = modelTitle doc }
+        Err BuildLoad.NoPlacementsInModel ->
+            Err "The pasted model has no bricks."
 
-            else
-                case HashPayload.parseDirectBase64 trimmed of
-                    Just b64 ->
-                        case decodeBase64Payload b64 of
-                            Just doc ->
-                                Ok { document = doc, title = modelTitle doc }
-
-                            Nothing ->
-                                Err "That build link is damaged and could not be read."
-
-                    Nothing ->
-                        case (UrlPayload.decodeHash trimmed).modelText of
-                            Just text ->
-                                let
-                                    doc =
-                                        Document.parse text
-                                in
-                                Ok { document = doc, title = modelTitle doc }
-
-                            Nothing ->
-                                Err "Could not read build link or LDraw text."
+        Err BuildLoad.InvalidInput ->
+            Err "Could not read build link or LDraw text."
 
 
 {-| Validate an element against Brick City's strict 8x8 stud footprint and
@@ -94,12 +62,8 @@ validateElement =
 {-| Encode a single 8x8 element `Document` as a compact `#b/...` build link.
 -}
 encodeElementLink : Document -> String
-encodeElementLink doc =
-    HashPayload.encode { mode = HashPayload.FreeBuilding, document = doc, kit = Nothing }
-        |> Flate.deflate
-        |> Base64.fromBytes
-        |> Maybe.map (\b64 -> "#b/" ++ HashPayload.standardToBase64Url b64)
-        |> Maybe.withDefault ""
+encodeElementLink =
+    BuildLoad.encodeDocumentLink
 
 
 {-| Export the entire `CityGrid` as a valid multi-part LDraw `.mpd` file where
@@ -236,25 +200,3 @@ modelTitle doc =
 
     else
         title
-
-
-isRawLdrText : String -> Bool
-isRawLdrText input =
-    String.lines input
-        |> List.any
-            (\line ->
-                let
-                    t =
-                        String.trim line
-                in
-                String.startsWith "1 " t || String.startsWith "0 FILE" t || String.startsWith "0 Name:" t
-            )
-
-
-decodeBase64Payload : String -> Maybe Document
-decodeBase64Payload b64 =
-    Base64.toBytes (HashPayload.base64UrlToStandard b64)
-        |> Maybe.andThen Flate.inflate
-        |> Maybe.andThen HashPayload.decode
-        |> Maybe.map .document
-        |> Maybe.map (\doc -> Document.parse (Writer.writeDocument doc))

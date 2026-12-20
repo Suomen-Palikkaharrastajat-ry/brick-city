@@ -40,27 +40,32 @@ Wraps `Studio.Core` with:
 
 -}
 
+import Browser.Events
 import City.Bounds as Bounds
 import City.Economy as Economy
 import City.Editor as Editor exposing (PartCategory, PartDrawer(..), PartEntry, Swatch)
 import City.I18n as T
 import City.Ingest as Ingest
 import City.LotGuide as LotGuide
+import City.QrShare as QrShare
 import City.Templates as Templates exposing (Template)
 import City.Types exposing (ElementCategory(..), LotCoord)
 import DesignTokens.Colors as Brand
 import Dict exposing (Dict)
 import FeatherIcons
+import Game.BuildLoad as BuildLoad
 import Game.BuilderCamera as BuilderCamera
 import Game.BuilderHealth as BuilderHealth
 import Game.BuilderLayout as BuilderLayout
 import Game.BuilderPad as BuilderPad exposing (GamepadRepeat, RepeatDir(..), RepeatSource(..), YButtonState)
 import Game.BuilderToolbar as BuilderToolbar
 import Game.Gamepad as Gamepad
+import Game.Modal as Modal
 import Game.MoveMode as MoveMode
 import Game.Ports as GamePorts
+import Game.QrShare as SharedQr
 import Game.XboxHints as XboxHints exposing (Button(..))
-import Html exposing (Html, button, div, h3, input, p, span, text, textarea)
+import Html exposing (Html, button, div, h3, input, p, span, text)
 import Html.Attributes as Attr
 import Html.Events exposing (onClick, onInput)
 import I18n exposing (Language(..))
@@ -164,6 +169,12 @@ type Msg
     | CategoryChanged ElementCategory
     | PasteTextChanged String
     | SubmitPaste
+    | PasteFromClipboard
+    | ClipboardPasted String
+    | ClipboardFailed String
+    | OpenQrScanner
+    | ScannedCode String
+    | ScannerFailed String
     | UploadLdrawFile
     | CopyBuildLink
     | CatalogFilterChanged String
@@ -842,6 +853,37 @@ updateModel msg model =
         SubmitPaste ->
             loadImportedInput model.pasteText model
 
+        PasteFromClipboard ->
+            ( model, GamePorts.readClipboard (), Stay )
+
+        ClipboardPasted raw ->
+            if String.isEmpty (String.trim raw) then
+                ( { model | pasteError = Just (BuildLoad.clipboardEmptyMessage model.language) }, Cmd.none, Stay )
+
+            else
+                loadImportedInput raw { model | pasteText = raw }
+
+        ClipboardFailed reason ->
+            ( { model | pasteError = Just (BuildLoad.clipboardErrorMessage model.language reason) }, Cmd.none, Stay )
+
+        OpenQrScanner ->
+            ( model, GamePorts.openQrScanner (), Stay )
+
+        ScannedCode raw ->
+            case QrShare.parseScanned raw of
+                Ok hash ->
+                    loadImportedInput hash { model | pasteText = hash }
+
+                Err reason ->
+                    let
+                        err =
+                            qrRejectionMessage model.language reason
+                    in
+                    ( { model | pasteError = Just err, notice = Just err }, sfx "error", Stay )
+
+        ScannerFailed err ->
+            ( { model | pasteError = Just err, notice = Just err }, sfx "error", Stay )
+
         UploadLdrawFile ->
             ( model, GamePorts.requestFileUpload (), Stay )
 
@@ -1004,6 +1046,30 @@ loadImportedInput raw model =
 
         Err err ->
             ( { model | pasteError = Just err }, Cmd.none, Stay )
+
+
+qrRejectionMessage : Language -> SharedQr.ScanRejection -> String
+qrRejectionMessage lang reason =
+    case reason of
+        SharedQr.OtherGameLink _ ->
+            T.tr lang
+                "That QR code is for another Brick game, not a Brick City lot."
+                "Tuo QR-koodi on toiseen palikkapeliin, ei Palikkakaupungin tontille."
+
+        SharedQr.PlayLink ->
+            T.tr lang
+                "That QR code is a Brick Play link. Paste a #b/... build link instead."
+                "Tuo QR-koodi on Palikkaleikin linkki. Liitä sen sijaan #b/...-rakennuslinkki."
+
+        SharedQr.RoomLink ->
+            T.tr lang
+                "That QR code is a room invite, not a build link."
+                "Tuo QR-koodi on huonekutsu, ei rakennuslinkki."
+
+        SharedQr.NotABuildLink ->
+            T.tr lang
+                "That QR code does not contain a valid build link."
+                "Tuossa QR-koodissa ei ole kelvollista rakennuslinkkiä."
 
 
 runCoreUnchecked : (Core.Model -> ( Core.Model, Cmd Core.Msg, List Core.Event )) -> Model -> ( Model, Cmd Msg )
@@ -1223,7 +1289,14 @@ subscriptions model =
         , GamePorts.geometryFlattenFailed (StudioMsg << Core.geometryFlattenFailed)
         , GamePorts.fileContentReceived FileContentReceived
         , GamePorts.fileLoadError FileLoadError
+        , GamePorts.clipboardRead ClipboardPasted
+        , GamePorts.clipboardReadFailed ClipboardFailed
         , Ports.thumbnailLoaded ThumbnailLoaded
+        , if model.activeTab == ImportBuildTab then
+            Browser.Events.onKeyDown (Modal.modalKeyDecoder CloseOverlayTab)
+
+          else
+            Sub.none
         ]
 
 
@@ -2234,47 +2307,29 @@ viewImportModal model =
         lang =
             model.language
     in
-    modalOverlay model.xboxConnected
-        (T.editorOpenTab lang)
-        [ div [ Attr.class "flex flex-wrap gap-2" ]
-            [ button
-                [ Attr.type_ "button"
-                , onClick UploadLdrawFile
-                , Attr.class "touch-target inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-slate-800/90 border border-white/15 text-xs font-bold text-white cursor-pointer hover:bg-slate-700"
-                ]
-                [ XboxHints.smallHintOrIcon model.xboxConnected BtnY (FeatherIcons.upload |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [])
-                , span [] [ text (T.uploadLdrawLabel lang) ]
-                ]
-            , button
-                [ Attr.type_ "button"
-                , onClick CopyBuildLink
-                , Attr.class "touch-target inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-brand-yellow/20 border border-brand-yellow/50 text-xs font-bold text-brand-yellow cursor-pointer hover:bg-brand-yellow/30"
-                ]
-                [ XboxHints.smallHintOrIcon model.xboxConnected BtnX (FeatherIcons.share2 |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [])
-                , span [] [ text (T.tr lang "Copy #b/... build link" "Kopioi #b/...-linkki") ]
-                ]
-            ]
-        , p [ Attr.class "text-xs text-slate-300" ] [ text (T.pasteBuildHint lang) ]
-        , textarea
-            [ Attr.value model.pasteText
-            , onInput PasteTextChanged
-            , Attr.rows 3
-            , Attr.class "w-full p-3 rounded-xl bg-slate-950/90 border border-white/15 text-xs font-mono text-white outline-none focus:border-brand-yellow"
-            ]
-            []
-        , case model.pasteError of
-            Just err ->
-                p [ Attr.class "text-xs text-rose-300 font-semibold" ] [ text err ]
-
-            Nothing ->
-                text ""
-        , button
-            [ Attr.type_ "button"
-            , onClick SubmitPaste
-            , Attr.class "touch-target self-start h-10 px-4 rounded-full bg-brand-yellow text-brand text-xs font-extrabold cursor-pointer shadow-md"
-            ]
-            [ text (T.pasteButtonLabel lang) ]
-        ]
+    Modal.loadBuildDialog
+        { id = "city-load-build-dialog"
+        , title = T.editorOpenTab lang
+        , closeLabel = T.tr lang "Close" "Sulje"
+        , onClose = CloseOverlayTab
+        , controls =
+            { layout = Modal.StackedPanel
+            , pasteText = model.pasteText
+            , pasteError = model.pasteError
+            , placeholder = T.tr lang "#b/... link or LDraw text" "#b/...-linkki tai LDraw-teksti"
+            , inputLabel = T.tr lang "Build link or LDraw text" "Rakennelman linkki tai LDraw-teksti"
+            , submitLabel = T.pasteButtonLabel lang
+            , pasteClipboardLabel = T.tr lang "Paste from clipboard" "Liitä leikepöydältä"
+            , scanQrLabel = T.tr lang "Scan QR code" "Skannaa QR-koodi"
+            , uploadFile = Just { label = T.uploadLdrawLabel lang, onUpload = UploadLdrawFile }
+            , copyLink = Just { label = T.tr lang "Copy #b/... build link" "Kopioi #b/...-linkki", onCopy = CopyBuildLink }
+            , hint = Just (T.pasteBuildHint lang)
+            , onPasteTextChanged = PasteTextChanged
+            , onSubmitPaste = SubmitPaste
+            , onPasteFromClipboard = PasteFromClipboard
+            , onOpenQrScanner = OpenQrScanner
+            }
+        }
 
 
 viewLimitsModal : Model -> Bounds.DocumentBounds -> Html Msg
