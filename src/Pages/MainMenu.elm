@@ -36,7 +36,8 @@ import Component.Navbar as Navbar
 import DesignTokens.Colors as Brand
 import Dict
 import FeatherIcons
-import Game.Quality exposing (QualityTier)
+import Game.QrShare as QrShare
+import Game.Quality as Quality exposing (QualityMode(..), QualityTier(..))
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, h2, input, label, p, section, span, text)
 import Html.Attributes as Attr
@@ -70,6 +71,7 @@ type MenuFocus
     | FocusStartNew
     | FocusImportJson
     | FocusCollabAction
+    | FocusQualityMode
     | FocusPreviewToggle
     | FocusLanguage
     | FocusFullscreen
@@ -99,7 +101,9 @@ type alias MainMenuViewData =
     , time : Float
     , timeZone : Time.Zone
     , quality : QualityTier
+    , qualityMode : QualityMode
     , renderScale : Float
+    , devicePixelRatio : Float
     , viewportWidth : Int
     , viewportHeight : Int
     , newCityName : String
@@ -124,6 +128,7 @@ type alias MainMenuActions msg =
     { onSetLanguage : Language -> msg
     , onToggleFullscreen : msg
     , onToggleMute : msg
+    , onCycleQualityMode : msg
     , onContinueSaved : msg
     , onCityNameChanged : String -> msg
     , onSelectGridSize : Int -> msg
@@ -208,10 +213,11 @@ view data actions =
                         text ""
                 , div
                     [ Attr.attribute "data-testid" "options-row"
-                    , Attr.class "w-full grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch"
+                    , Attr.class "w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch"
                     ]
                     [ viewNewCityPanelParts data actions
                     , viewCollabPanelParts data actions
+                    , viewSettingsPanel data actions
                     ]
                 ]
             ]
@@ -419,6 +425,7 @@ viewPreviewHero data actions heroWidth heroHeight =
             , height = heroHeight
             , quality = data.quality
             , renderScale = data.renderScale
+            , devicePixelRatio = data.devicePixelRatio
             , onMouseDown = actions.onMouseDown
             , onMouseMove = actions.onMouseMove
             , onMouseUp = actions.onMouseUp
@@ -1087,7 +1094,7 @@ viewCollabLobby data actions =
                     , span [] [ text (T.copyInviteLink lang) ]
                     ]
                 ]
-            , viewQrCode roomUrl
+            , viewQrCode lang roomUrl
             , span [ Attr.class "text-[11px] text-slate-400 text-center" ]
                 [ text (T.qrInviteHint lang) ]
             , div [ Attr.class "w-full flex flex-col gap-1.5" ]
@@ -1159,10 +1166,172 @@ viewCollabLobby data actions =
         ]
 
 
-viewQrCode : String -> Html msg
-viewQrCode url =
-    case QRCode.fromString url of
-        Ok qr ->
+viewSettingsPanel : MainMenuViewData -> MainMenuActions msg -> Html msg
+viewSettingsPanel data actions =
+    let
+        lang =
+            data.language
+
+        tierLabel tier =
+            case tier of
+                High ->
+                    T.qualityHighLabel lang
+
+                Balanced ->
+                    T.qualityBalancedLabel lang
+
+                Low ->
+                    T.qualityLowLabel lang
+
+        modeLabel =
+            case data.qualityMode of
+                Auto ->
+                    T.qualityAutoLabel lang
+
+                Fixed tier ->
+                    tierLabel tier
+
+        modeBadge =
+            case data.qualityMode of
+                Auto ->
+                    "AUTO"
+
+                Fixed High ->
+                    "HI"
+
+                Fixed Balanced ->
+                    "MID"
+
+                Fixed Low ->
+                    "LOW"
+
+        qualityStatus =
+            T.qualityStatusLabel lang modeLabel (tierLabel data.quality)
+
+        audioStatus =
+            if data.audioMuted then
+                T.soundOffLabel lang
+
+            else
+                T.soundOnLabel lang
+
+        statusParts =
+            [ qualityStatus, audioStatus ]
+                ++ (if data.isFullscreen then
+                        [ T.fullscreenLabel lang False ]
+
+                    else
+                        []
+                   )
+
+        fsLabel =
+            T.fullscreenLabel lang data.isFullscreen
+
+        fsIcon =
+            if data.isFullscreen then
+                FeatherIcons.minimize2
+
+            else
+                FeatherIcons.maximize2
+
+        audioIcon =
+            if data.audioMuted then
+                FeatherIcons.volumeX
+
+            else
+                FeatherIcons.volume2
+
+        audioActive =
+            not data.audioMuted
+
+        qualityFixed =
+            not (Quality.isAdaptive data.qualityMode)
+
+        toggleBtn testId msg label active icon target =
+            button
+                ([ Attr.type_ "button"
+                 , onClick msg
+                 , Attr.title label
+                 , Attr.attribute "aria-label" label
+                 , Attr.attribute "aria-pressed" (boolStr active)
+                 , Attr.attribute "data-testid" testId
+                 , Attr.class
+                    ("w-11 h-11 shrink-0 flex items-center justify-center rounded-xl border cursor-pointer transition-colors "
+                        ++ (if active then
+                                "bg-brand-yellow text-brand border-brand-yellow"
+
+                            else
+                                "bg-slate-900/80 text-white border-slate-400/30 hover:border-white/50"
+                           )
+                    )
+                 ]
+                    ++ focusAttrs (isFocused data target)
+                )
+                [ icon |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
+    in
+    section
+        [ Attr.attribute "aria-label" (T.configHeading lang)
+        , Attr.attribute "data-testid" "config-section"
+        , Attr.class "flex flex-row items-stretch gap-3 p-3 rounded-2xl bg-[#0d2235]/95 border border-white/10 w-full h-full md:col-span-2 lg:col-span-1 shadow-xl"
+        ]
+        [ div
+            [ Attr.class "flex items-center justify-center select-none shrink-0 pr-3 border-r border-white/10"
+            , Attr.attribute "aria-hidden" "true"
+            ]
+            [ span
+                [ Attr.class "text-xs font-black uppercase tracking-widest text-brand-yellow"
+                , Attr.style "writing-mode" "vertical-rl"
+                , Attr.style "transform" "rotate(180deg)"
+                ]
+                [ text (T.configHeading lang) ]
+            ]
+        , div
+            [ Attr.class "flex-1 flex flex-col justify-between gap-2 min-w-0" ]
+            [ div
+                [ Attr.class "flex flex-wrap items-center gap-2"
+                , Attr.attribute "data-testid" "config-controls-row"
+                ]
+                [ button
+                    ([ Attr.type_ "button"
+                     , onClick actions.onCycleQualityMode
+                     , Attr.title qualityStatus
+                     , Attr.attribute "aria-label" qualityStatus
+                     , Attr.attribute "aria-pressed" (boolStr qualityFixed)
+                     , Attr.attribute "data-testid" "quality-mode-toggle"
+                     , Attr.class
+                        ("h-11 px-3 shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl border text-xs font-black tracking-wide cursor-pointer transition-colors "
+                            ++ (if qualityFixed then
+                                    "bg-brand-yellow text-brand border-brand-yellow"
+
+                                else
+                                    "bg-slate-900/80 text-white border-slate-400/30 hover:border-white/50"
+                               )
+                        )
+                     ]
+                        ++ focusAttrs (isFocused data FocusQualityMode)
+                    )
+                    [ FeatherIcons.sliders |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                    , span [] [ text modeBadge ]
+                    ]
+                , toggleBtn "settings-audio-toggle" actions.onToggleMute (T.muteLabel lang data.audioMuted) audioActive audioIcon FocusMute
+                , toggleBtn "settings-fullscreen-toggle" actions.onToggleFullscreen fsLabel data.isFullscreen fsIcon FocusFullscreen
+                ]
+            , div
+                [ Attr.class "flex items-center justify-end gap-1.5 pt-1 w-full"
+                , Attr.attribute "data-testid" "config-status-row"
+                ]
+                [ span
+                    [ Attr.class "min-h-[32px] px-2 flex items-center text-xs font-medium text-slate-400 text-right" ]
+                    [ text (String.join " • " statusParts) ]
+                ]
+            ]
+        ]
+
+
+viewQrCode : Language -> String -> Html msg
+viewQrCode lang url =
+    case QrShare.qrCode url of
+        QrShare.QrReady qr ->
             div
                 [ Attr.attribute "data-testid" "menu-room-qrcode"
                 , Attr.style "background" "#ffffff"
@@ -1178,8 +1347,12 @@ viewQrCode url =
                     qr
                 ]
 
-        Err _ ->
-            text ""
+        QrShare.TooLong _ ->
+            p
+                [ Attr.attribute "data-testid" "menu-room-qrcode-too-long"
+                , Attr.class "text-[11px] text-amber-300 text-center"
+                ]
+                [ text (T.tr lang "Link is too long for a QR code — copy the link instead." "Linkki on liian pitkä QR-koodiksi — kopioi linkki sen sijaan.") ]
 
 
 boolStr : Bool -> String

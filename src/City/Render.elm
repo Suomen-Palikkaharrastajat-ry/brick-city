@@ -52,6 +52,7 @@ import Game.Quality as Quality exposing (QualityTier(..))
 import Html exposing (Html)
 import Html.Attributes as Attr
 import Html.Events
+import Html.Keyed as Keyed
 import Json.Decode as Decode
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
@@ -424,13 +425,14 @@ rotateLotCenter rotation cx cz localCenter =
 
 {-| Choose distance LOD (`useLod`: switch to `NoStuds` mesh) and smooth edge
 line width (`edgeWidth <= 0.3` skips the `EdgeShader` pass) for a lot from its
-projected width in screen pixels, the quality tier and the current render
-scale.
+projected width in normalized screen pixels, the quality tier and the current
+render scale.
 
 At `High` and full render scale (`Quality.edgeShaderEnabled`) every lot gets
 full detail. Otherwise highlighted lots keep their edges and full mesh, while
-the rest switch to LOD sooner on `Balanced` and `Low` and only draw edges once
-they are closer; `Low` drops the edges of every lot that is not highlighted.
+the rest switch to LOD modestly sooner on `Balanced` (`1.1x`) and `Low`
+(`1.45x`). `Low` still draws edges on close-up lots so buildings keep crisp
+brick outlines when zoomed in.
 
 -}
 lotDetailFor :
@@ -454,14 +456,10 @@ lotDetailFor info =
                     1.0
 
                 Balanced ->
-                    1.3
+                    1.1
 
                 Low ->
-                    1.6
-
-        backgroundEdges : Bool
-        backgroundEdges =
-            info.quality /= Low
+                    1.45
     in
     if info.isEmpty then
         let
@@ -471,18 +469,21 @@ lotDetailFor info =
 
             rampStart : Float
             rampStart =
-                if fullEdges then
+                if info.quality == Low then
+                    280.0
+
+                else if fullEdges then
                     180.0
 
                 else
-                    240.0
+                    210.0
 
             edgeWidth : Float
             edgeWidth =
                 if info.isHighlighted && info.lotScreenPx > 80.0 then
                     1.2
 
-                else if backgroundEdges && info.lotScreenPx > rampStart then
+                else if info.lotScreenPx > rampStart then
                     clamp 0.0 1.2 ((info.lotScreenPx - rampStart) / 60.0 * 1.2)
 
                 else
@@ -498,22 +499,22 @@ lotDetailFor info =
 
             rampStart : Float
             rampStart =
-                if fullEdges then
+                if info.quality == Low then
+                    185.0
+
+                else if fullEdges then
                     95.0
 
                 else
-                    130.0
+                    115.0
 
             edgeWidth : Float
             edgeWidth =
                 if info.isHighlighted then
                     clamp 0.0 1.4 ((info.lotScreenPx - 45.0) / 45.0 * 1.4)
 
-                else if backgroundEdges then
-                    clamp 0.0 1.4 ((info.lotScreenPx - rampStart) / 55.0 * 1.4)
-
                 else
-                    0.0
+                    clamp 0.0 1.4 ((info.lotScreenPx - rampStart) / 55.0 * 1.4)
         in
         { useLod = useLod, edgeWidth = edgeWidth }
 
@@ -778,8 +779,8 @@ buildCityEntities cfg =
         eye =
             Camera.position cfg.camera
 
-        projScaleY =
-            toFloat cfg.height / (2.0 * fovHalfTan)
+        lodProjScaleY =
+            max (toFloat cfg.height) 720.0 / (2.0 * fovHalfTan)
 
         wFloat =
             toFloat cfg.width
@@ -810,7 +811,7 @@ buildCityEntities cfg =
                 , viewMat = viewMat
                 , projMat = projMat
                 , eye = eye
-                , projScaleY = projScaleY
+                , projScaleY = lodProjScaleY
                 , viewportW = wFloat
                 , viewportH = hFloat
                 , quality = cfg.quality
@@ -879,6 +880,7 @@ renderCityCanvas :
     , height : Int
     , quality : QualityTier
     , renderScale : Float
+    , devicePixelRatio : Float
     , onPointerDown : Int -> Float -> Float -> Int -> Bool -> msg
     , onPointerMove : Int -> Float -> Float -> msg
     , onPointerUp : Int -> Float -> Float -> msg
@@ -939,11 +941,14 @@ renderCityCanvas cfg =
         wheelDecoder =
             Decode.field "deltaY" Decode.float
                 |> Decode.map (\dy -> ( cfg.onWheel dy, True ))
+
+        bufferScale =
+            drawingBufferScale cfg.quality cfg.renderScale cfg.devicePixelRatio
     in
     WebGL.toHtmlWith
         (canvasOptions cfg.quality cfg.renderScale)
-        [ Attr.width (scaledSize cfg.renderScale w)
-        , Attr.height (scaledSize cfg.renderScale h)
+        [ Attr.width (scaledSize bufferScale w)
+        , Attr.height (scaledSize bufferScale h)
         , Attr.class "block w-full h-full touch-none cursor-grab active:cursor-grabbing"
         , Attr.attribute "data-testid" "city-webgl-canvas"
         , Attr.attribute "data-webgl-release" ""
@@ -974,6 +979,7 @@ renderCityPreview :
     , height : Int
     , quality : QualityTier
     , renderScale : Float
+    , devicePixelRatio : Float
     , onMouseDown : Float -> Float -> msg
     , onMouseMove : Float -> Float -> msg
     , onMouseUp : msg
@@ -1013,30 +1019,45 @@ renderCityPreview cfg =
         wheelDecoder =
             Decode.field "deltaY" Decode.float
                 |> Decode.map (\dy -> ( cfg.onWheel dy, True ))
+
+        bufferScale =
+            drawingBufferScale cfg.quality cfg.renderScale cfg.devicePixelRatio
+
+        aaKey =
+            if Quality.antialiasEnabled cfg.quality cfg.renderScale then
+                "aa"
+
+            else
+                "noaa"
     in
-    WebGL.toHtmlWith
-        (canvasOptions cfg.quality cfg.renderScale)
-        [ Attr.width (scaledSize cfg.renderScale w)
-        , Attr.height (scaledSize cfg.renderScale h)
-        , Attr.class "block w-full h-full cursor-grab active:cursor-grabbing"
-        , Attr.attribute "data-testid" "city-preview-canvas"
-        , Attr.attribute "data-webgl-release" ""
-        , Html.Events.on "mousedown" (mousePosDecoder cfg.onMouseDown)
-        , Html.Events.on "mousemove" (mousePosDecoder cfg.onMouseMove)
-        , Html.Events.onMouseUp cfg.onMouseUp
-        , Html.Events.onMouseLeave cfg.onMouseUp
-        , Html.Events.preventDefaultOn "wheel" wheelDecoder
+    Keyed.node "div"
+        [ Attr.class "block w-full h-full" ]
+        [ ( aaKey
+          , WebGL.toHtmlWith
+                (canvasOptions cfg.quality cfg.renderScale)
+                [ Attr.width (scaledSize bufferScale w)
+                , Attr.height (scaledSize bufferScale h)
+                , Attr.class "block w-full h-full cursor-grab active:cursor-grabbing"
+                , Attr.attribute "data-testid" "city-preview-canvas"
+                , Attr.attribute "data-webgl-release" ""
+                , Html.Events.on "mousedown" (mousePosDecoder cfg.onMouseDown)
+                , Html.Events.on "mousemove" (mousePosDecoder cfg.onMouseMove)
+                , Html.Events.onMouseUp cfg.onMouseUp
+                , Html.Events.onMouseLeave cfg.onMouseUp
+                , Html.Events.preventDefaultOn "wheel" wheelDecoder
+                ]
+                entities
+          )
         ]
-        entities
 
 
-{-| WebGL context options for a city canvas. Antialiasing is only requested
-at `High` and full render scale, like the race and sailing views; it takes
-effect when Elm creates the canvas.
+{-| WebGL context options for a city canvas. Antialiasing is requested on
+`High` and `Balanced` (`Quality.antialiasEnabled`) so mobile Retina viewports
+stay sharp; it takes effect when Elm creates the canvas.
 -}
 canvasOptions : QualityTier -> Float -> List WebGL.Option
 canvasOptions quality renderScale =
-    if Quality.edgeShaderEnabled quality renderScale then
+    if Quality.antialiasEnabled quality renderScale then
         [ WebGL.alpha False
         , WebGL.depth 1
         , WebGL.antialias
@@ -1050,16 +1071,29 @@ canvasOptions quality renderScale =
         ]
 
 
-{-| Drawing-buffer size (per side) at the `Game.FrameGuard` render scale; the
-canvas keeps its CSS size, so the browser stretches the smaller buffer.
+{-| Drawing-buffer scale relative to CSS pixels. At `High` and full render
+scale, Retina displays get a capped `1.5×` buffer for crisp microscale bricks
+without blowing up memory; otherwise the `Game.FrameGuard` scale applies.
+-}
+drawingBufferScale : QualityTier -> Float -> Float -> Float
+drawingBufferScale quality renderScale devicePixelRatio =
+    if quality == High && renderScale >= 1.0 then
+        min 1.5 (clamp 1.0 2.0 devicePixelRatio)
+
+    else
+        renderScale
+
+
+{-| Drawing-buffer size (per side) at the chosen buffer scale; the canvas keeps
+its CSS size, so picking and screen-space layout stay in CSS pixels.
 -}
 scaledSize : Float -> Int -> Int
-scaledSize renderScale size =
-    if renderScale >= 1 then
+scaledSize bufferScale size =
+    if abs (bufferScale - 1.0) < 0.001 then
         size
 
     else
-        max 1 (round (toFloat size * renderScale))
+        max 1 (round (toFloat size * bufferScale))
 
 
 collectLotPasses :
