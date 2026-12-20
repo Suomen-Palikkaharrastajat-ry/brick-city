@@ -1232,7 +1232,10 @@ dockHeightFor model =
                 -- (`partsDrawerBody`), so the parts row is not pushed off the screen.
                 272
 
-            else if BuilderLayout.isTablet model.width then
+            else if model.width < 1280 then
+                -- Below xl (1280px), `dockHeaderRow` may wrap tabs above the
+                -- action toolbar (2 rows = ~105px), so reserve room for both
+                -- rows plus the 74px part cards without clipping.
                 204
 
             else
@@ -1643,8 +1646,8 @@ dockHeaderRow model =
                 ]
                 [ text label ]
     in
-    div [ Attr.class "flex flex-wrap short:flex-nowrap short:overflow-x-auto palette-scroll-x items-center justify-between gap-2 pb-1.5 border-b border-white/10 shrink-0" ]
-        [ div [ Attr.class "inline-flex short:shrink-0 items-center gap-1 p-1 rounded-full bg-slate-950/65 border border-white/10 overflow-x-auto palette-scroll-x max-w-full short:max-w-none" ]
+    div [ Attr.class "flex flex-wrap short:flex-nowrap xl:flex-nowrap short:overflow-x-auto xl:overflow-x-auto palette-scroll-x items-center justify-between gap-2 pb-1.5 border-b border-white/10 shrink-0" ]
+        [ div [ Attr.class "inline-flex short:shrink-0 xl:shrink-0 items-center gap-1 p-1 rounded-full bg-slate-950/65 border border-white/10 overflow-x-auto palette-scroll-x max-w-full short:max-w-none xl:max-w-none" ]
             ((if model.xboxConnected then
                 [ XboxHints.badgeSmall BtnLB ]
 
@@ -1731,7 +1734,7 @@ dockActionToolbar model showPartTools =
                 { count = tidyCount
                 , label = T.tidyUpLabel lang
                 , cleanLabel = T.tidyUpCleanLabel lang
-                , compact = BuilderLayout.isNarrow model.width
+                , compact = model.width < 1440
                 , onClick = TidyUp
                 , testId = Just "tidy-up-button"
                 }
