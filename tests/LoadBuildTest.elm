@@ -7,12 +7,13 @@ module LoadBuildTest exposing (suite)
 import City.Ingest as Ingest
 import City.QrShare as QrShare
 import City.Templates as Templates
-import City.Types exposing (ElementCategory(..), LotCoord)
+import City.Types exposing (ElementCategory(..), LotCoord, ViewMode(..))
 import Expect
 import Game.QrShare as SharedQr
 import Html.Attributes as Attr
 import I18n exposing (Language(..))
 import LDraw.Document as Document
+import Main
 import Pages.Build as Build exposing (BuilderTab(..), Msg(..))
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
@@ -195,5 +196,69 @@ suite =
                                 |> Query.has [ testId "paste-error" ]
                         ]
                         ()
+            ]
+        , describe "Club workbench routes and carried import"
+            [ test "isBuildRouteHash detects #build and #build&b/ hashes" <|
+                \_ ->
+                    Expect.equal [ True, True, False, False ]
+                        (List.map Main.isBuildRouteHash
+                            [ "#build"
+                            , "#build&b/abc123"
+                            , "#city"
+                            , "#b/abc123"
+                            ]
+                        )
+            , test "Main.init opens LotEditorPage directly on #build" <|
+                \_ ->
+                    let
+                        ( model, _ ) =
+                            Main.init
+                                { savedAudioMuted = False
+                                , savedCityJson = ""
+                                , savedCitySavedAt = 0
+                                , initialRoomId = ""
+                                , ldrawBase = "/raw"
+                                , ldrawFallbackBase = "/raw"
+                                , initialHash = "#build"
+                                , predecodedInitialBytes = Nothing
+                                , language = "fi"
+                                , supportsPointerEvents = True
+                                , baseUrl = "https://kaupunki.palikkaharrastajat.fi/"
+                                , coarsePointer = False
+                                , qualityMode = "auto"
+                                , qualityTier = "high"
+                                , devicePixelRatio = 1
+                                , safeMode = False
+                                }
+                    in
+                    Expect.equal ( LotEditorPage, True ) ( model.viewMode, model.builder /= Nothing )
+            , test "Main.init loads a valid #b/... element into clipboard on CityPage" <|
+                \_ ->
+                    let
+                        link =
+                            Ingest.encodeElementLink (Document.parse sampleLdr)
+
+                        ( model, _ ) =
+                            Main.init
+                                { savedAudioMuted = False
+                                , savedCityJson = ""
+                                , savedCitySavedAt = 0
+                                , initialRoomId = ""
+                                , ldrawBase = "/raw"
+                                , ldrawFallbackBase = "/raw"
+                                , initialHash = link
+                                , predecodedInitialBytes = Nothing
+                                , language = "fi"
+                                , supportsPointerEvents = True
+                                , baseUrl = "https://kaupunki.palikkaharrastajat.fi/"
+                                , coarsePointer = False
+                                , qualityMode = "auto"
+                                , qualityTier = "high"
+                                , devicePixelRatio = 1
+                                , safeMode = False
+                                }
+                    in
+                    Expect.equal ( CityPage, Just 2 )
+                        ( model.viewMode, Maybe.map .partCount model.clipboard )
             ]
         ]

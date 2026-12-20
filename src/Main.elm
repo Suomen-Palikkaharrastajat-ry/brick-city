@@ -1,4 +1,4 @@
-module Main exposing (Flags, Model, Msg(..), init, isCityRouteHash, isMenuHash, main, update)
+module Main exposing (Flags, Model, Msg(..), init, isBuildRouteHash, isCityRouteHash, isMenuHash, main, update)
 
 {-| Top-level Elm Architecture entry point for Brick City (`brick-city`).
 Deployed to <https://kaupunki.palikkaharrastajat.fi/>.
@@ -286,6 +286,27 @@ isCityRouteHash rawHash =
     List.member clean [ "#city", "#/city", "#play", "#/play" ]
 
 
+{-| Return `True` when a URL hash asks to open directly into the 8x8 Element Editor (`#build` or `#build&b/...`).
+-}
+isBuildRouteHash : String -> Bool
+isBuildRouteHash rawHash =
+    let
+        trimmed : String
+        trimmed =
+            String.trim rawHash
+
+        fragment : String
+        fragment =
+            if String.startsWith "#" trimmed then
+                String.dropLeft 1 trimmed
+
+            else
+                trimmed
+    in
+    String.split "&" fragment
+        |> List.any (\seg -> String.toLower (String.trim seg) == "build")
+
+
 {-| Initialize application state from startup flags.
 -}
 init : Flags -> ( Model, Cmd Msg )
@@ -460,12 +481,109 @@ init flags =
                 , autoTier = Quality.fromString flags.qualityTier
                 }
 
+        hasIncomingPayload : Bool
+        hasIncomingPayload =
+            flags.predecodedInitialBytes
+                /= Nothing
+                || String.contains "b/" flags.initialHash
+                || String.contains "model=" flags.initialHash
+
+        decodedIncoming : Maybe ( Ingest.DecodedElement, { heightPlates : Int, partCount : Int } )
+        decodedIncoming =
+            if hasIncomingPayload then
+                case Ingest.decodeElementInput flags.predecodedInitialBytes flags.initialHash of
+                    Ok decoded ->
+                        case Ingest.validateElement decoded.document of
+                            Ok metrics ->
+                                Just ( decoded, metrics )
+
+                            Err _ ->
+                                Nothing
+
+                    Err _ ->
+                        Nothing
+
+            else
+                Nothing
+
+        isBuildRoute : Bool
+        isBuildRoute =
+            isBuildRouteHash flags.initialHash
+
         ( refreshed, fetchCmd ) =
             refreshCityMeshes baseModel
     in
-    ( refreshed
-    , Cmd.batch [ fetchCmd, Task.perform GotTimeZone Time.here ]
-    )
+    if isBuildRoute then
+        let
+            ( title, doc ) =
+                case decodedIncoming of
+                    Just ( decoded, _ ) ->
+                        ( decoded.title, decoded.document )
+
+                    Nothing ->
+                        ( CityI18n.lotLabel lang 0 0, Templates.emptyBaseplateDocument 71 )
+
+            ( editorModel, editorCmd ) =
+                openEditorWithDocument (LotCoord 0 0) title doc refreshed
+        in
+        ( editorModel
+        , Cmd.batch [ fetchCmd, editorCmd, Task.perform GotTimeZone Time.here ]
+        )
+
+    else if not hasRoomLink then
+        case decodedIncoming of
+            Just ( decoded, metrics ) ->
+                let
+                    ldrawStr : String
+                    ldrawStr =
+                        Writer.writeDocument decoded.document
+
+                    importedEl : LotElement
+                    importedEl =
+                        { id = "carried-lot"
+                        , name = decoded.title
+                        , category = Stats.inferCategory decoded.document metrics.heightPlates
+                        , ldrawText = ldrawStr
+                        , document = decoded.document
+                        , contentHash = hashLdrawText ldrawStr
+                        , templateId = Nothing
+                        , rotation = 0
+                        , updatedAt = 1
+                        , updatedBy = "Rakentaja"
+                        , partCount = metrics.partCount
+                        , heightPlates = metrics.heightPlates
+                        }
+
+                    toastText : String
+                    toastText =
+                        case lang of
+                            Fi ->
+                                "Kannossa ollut rakennelma valmiina — valitse tontti ja Liitä!"
+
+                            En ->
+                                "Carried build ready — pick a lot and Paste!"
+
+                    ( importedModel, importedFetchCmd ) =
+                        refreshCityMeshes
+                            { refreshed
+                                | viewMode = CityPage
+                                , clipboard = Just importedEl
+                                , toast = Just ( toastText, 5.0 )
+                            }
+                in
+                ( importedModel
+                , Cmd.batch [ fetchCmd, importedFetchCmd, Task.perform GotTimeZone Time.here ]
+                )
+
+            Nothing ->
+                ( refreshed
+                , Cmd.batch [ fetchCmd, Task.perform GotTimeZone Time.here ]
+                )
+
+    else
+        ( refreshed
+        , Cmd.batch [ fetchCmd, Task.perform GotTimeZone Time.here ]
+        )
 
 
 {-| The quality tier in effect: respects an explicit `Fixed` mode (bypassing
@@ -2401,8 +2519,16 @@ applyBuildOutcome nextBuild buildCmd outcome model =
 
                 ( afterLot, lotCmd ) =
                     applyLocalLotChange saved.coord (Just nextEl) { model | viewMode = CityPage, builder = Nothing, timestampCounter = ts } "save"
+
+                carryCmd : Cmd Msg
+                carryCmd =
+                    GamePorts.carryBuildToClub
+                        { game = "city"
+                        , hash = Ingest.encodeElementLink saved.document
+                        , title = saved.name
+                        }
             in
-            ( afterLot, Cmd.batch [ Cmd.map BuildMsg buildCmd, lotCmd ] )
+            ( afterLot, Cmd.batch [ Cmd.map BuildMsg buildCmd, lotCmd, carryCmd ] )
 
 
 handleGamepadUpdate : Gamepad.State -> Model -> ( Model, Cmd Msg )
@@ -2937,6 +3063,49 @@ defaultLotSelection city =
 
     else
         Just (LotCoord 0 0)
+
+
+openEditorWithDocument : LotCoord -> String -> Document -> Model -> ( Model, Cmd Msg )
+openEditorWithDocument coord title doc model =
+    let
+        rezoningFee =
+            if Maybe.map (.rules >> .rezoningFee) (Sim.simState model.city) == Just True then
+                Sim.config.rezoningFee
+
+            else
+                0
+
+        ( buildModel, buildCmd ) =
+            Build.init
+                { ldrawBase = model.ldrawBase
+                , ldrawFallbackBase = model.ldrawFallbackBase
+                , supportsPointerEvents = model.supportsPointerEvents
+                , language = model.language
+                , width = model.viewportWidth
+                , height = model.viewportHeight
+                }
+                coord
+                { name = title
+                , category = City.Types.Custom
+                , templateId = Nothing
+                , document = doc
+                }
+    in
+    ( { model
+        | viewMode = LotEditorPage
+        , builder =
+            Just
+                (buildModel
+                    |> Build.setXboxConnected (Gamepad.isConnected model.gamepad)
+                    |> Build.setSimContext
+                        { budget = simBudget model
+                        , wasBuilt = Dict.member ( coord.row, coord.col ) model.city.lots
+                        , rezoningFee = rezoningFee
+                        }
+                )
+      }
+    , Cmd.batch [ Cmd.map BuildMsg buildCmd, Ports.sendLotFocus (Persistence.encodeLotFocus (Just coord)) ]
+    )
 
 
 openEditorForLot : LotCoord -> Model -> ( Model, Cmd Msg )
