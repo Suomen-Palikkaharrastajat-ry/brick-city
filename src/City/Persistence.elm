@@ -23,9 +23,11 @@ import City.Types
     exposing
         ( CityGrid
         , CityRoom
+        , Demand
         , GameMode(..)
         , LotCoord
         , LotElement
+        , LotSim
         , PeerPresence
         , RoomConnection(..)
         , RoomRole(..)
@@ -107,16 +109,72 @@ encodeSimState state =
         , ( "month", Encode.int state.month )
         , ( "speed", Encode.string (Sim.speedToString state.speed) )
         , ( "history", Encode.list Encode.int state.history )
+        , ( "lots"
+          , Encode.object
+                (Dict.toList state.lots
+                    |> List.map
+                        (\( ( r, c ), lotSim ) ->
+                            ( String.fromInt r ++ "," ++ String.fromInt c
+                            , Encode.object
+                                [ ( "category", Encode.string (categoryToString lotSim.category) )
+                                , ( "occupants", Encode.int lotSim.occupants )
+                                ]
+                            )
+                        )
+                )
+          )
+        , ( "demand"
+          , Encode.object
+                [ ( "residential", Encode.float state.demand.residential )
+                , ( "commercial", Encode.float state.demand.commercial )
+                , ( "industrial", Encode.float state.demand.industrial )
+                ]
+          )
+        , ( "lastIncome", Encode.int state.lastIncome )
+        , ( "lastUpkeep", Encode.int state.lastUpkeep )
         ]
 
 
 decodeSimState : Decoder SimState
 decodeSimState =
-    Decode.map4 SimState
+    Decode.map8 SimState
         (Decode.field "funds" Decode.int)
         (optionalField "month" (Decode.map (max 0) Decode.int) 0)
         (optionalField "speed" (Decode.map Sim.speedFromString Decode.string) Normal)
         (optionalField "history" (Decode.list Decode.int) [])
+        (optionalField "lots" decodeSimLots Dict.empty)
+        (optionalField "demand" decodeDemand Sim.newState.demand)
+        (optionalField "lastIncome" Decode.int 0)
+        (optionalField "lastUpkeep" Decode.int 0)
+
+
+decodeSimLots : Decoder (Dict.Dict ( Int, Int ) LotSim)
+decodeSimLots =
+    Decode.keyValuePairs
+        (Decode.map2 LotSim
+            (Decode.field "category" (Decode.map categoryFromString Decode.string))
+            (Decode.field "occupants" (Decode.map (max 0) Decode.int))
+        )
+        |> Decode.map
+            (List.filterMap
+                (\( key, lotSim ) ->
+                    case String.split "," key |> List.map String.toInt of
+                        [ Just r, Just c ] ->
+                            Just ( ( r, c ), lotSim )
+
+                        _ ->
+                            Nothing
+                )
+                >> Dict.fromList
+            )
+
+
+decodeDemand : Decoder Demand
+decodeDemand =
+    Decode.map3 Demand
+        (optionalField "residential" Decode.float 0)
+        (optionalField "commercial" Decode.float 0)
+        (optionalField "industrial" Decode.float 0)
 
 
 {-| Encode a single `LotElement` to JSON.

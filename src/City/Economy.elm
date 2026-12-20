@@ -4,10 +4,13 @@ module City.Economy exposing
     , basePartCost
     , colourTier
     , documentCost
+    , documentVolume
     , partCost
+    , partVolume
     , rebuildCost
     , refundPercent
     , tierMultiplierPercent
+    , windowCount
     )
 
 {-| Brick prices for Brick City's Sim mode, in nupit (studs).
@@ -134,21 +137,49 @@ basePartCost file =
         0
 
     else
-        let
-            sizeCost =
-                case Connectivity.knownCatalogPart file of
-                    Just conn ->
-                        conn.boundingBoxes
-                            |> List.map boxCost
-                            |> List.sum
+        partVolume file + (Dict.get (partKey file) partExtras |> Maybe.withDefault 0)
 
-                    Nothing ->
-                        unknownPartCost
 
-            extra =
-                Dict.get (partKey file) partExtras |> Maybe.withDefault 0
-        in
-        max 1 sizeCost + extra
+{-| Size of a part in studs × plates, at least 1; the baseplate counts 0.
+-}
+partVolume : String -> Int
+partVolume file =
+    if isBaseplate file then
+        0
+
+    else
+        case Connectivity.knownCatalogPart file of
+            Just conn ->
+                conn.boundingBoxes
+                    |> List.map boxCost
+                    |> List.sum
+                    |> max 1
+
+            Nothing ->
+                unknownPartCost
+
+
+{-| Built volume of a lot in studs × plates, without the baseplate.
+-}
+documentVolume : Document -> Int
+documentVolume doc =
+    Document.flattenedPlacements doc
+        |> List.map (\p -> partVolume p.part)
+        |> List.sum
+
+
+{-| Number of window parts in a lot.
+-}
+windowCount : Document -> Int
+windowCount doc =
+    Document.flattenedPlacements doc
+        |> List.filter (\p -> List.member (partKey p.part) windowParts)
+        |> List.length
+
+
+windowParts : List String
+windowParts =
+    [ "60592", "60593" ]
 
 
 {-| Studs times plates of one collision box (LDU: 20 per stud, 8 per plate;

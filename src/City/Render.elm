@@ -744,6 +744,7 @@ buildCityEntities :
     , hoveredLot : Maybe LotCoord
     , peers : List PeerPresence
     , mySlot : Int
+    , warnLots : List LotCoord
     , time : Float
     , width : Int
     , height : Int
@@ -847,11 +848,16 @@ buildCityEntities cfg =
                                     lotHighlightEntity cfg.city coord (hexToVec4 p.color 0.85) 5.0 viewMat projMat
                                 )
                     )
+
+        -- Sim mode: zone lots that need a road get a thin red frame.
+        warnEntities =
+            List.map (\coord -> lotHighlightEntity cfg.city coord (vec4 0.94 0.27 0.27 0.8) 3.0 viewMat projMat) cfg.warnLots
     in
     sky
         :: ground
         :: surfaceEntities
         ++ edgeEntities
+        ++ warnEntities
         ++ hoverEntities
         ++ selectionEntities
         ++ peerEntities
@@ -867,6 +873,7 @@ renderCityCanvas :
     , hoveredLot : Maybe LotCoord
     , peers : List PeerPresence
     , mySlot : Int
+    , warnLots : List LotCoord
     , time : Float
     , width : Int
     , height : Int
@@ -897,6 +904,7 @@ renderCityCanvas cfg =
                 , hoveredLot = cfg.hoveredLot
                 , peers = cfg.peers
                 , mySlot = cfg.mySlot
+                , warnLots = cfg.warnLots
                 , time = cfg.time
                 , width = w
                 , height = h
@@ -989,6 +997,7 @@ renderCityPreview cfg =
                 , hoveredLot = Nothing
                 , peers = []
                 , mySlot = 0
+                , warnLots = []
                 , time = cfg.time
                 , width = w
                 , height = h

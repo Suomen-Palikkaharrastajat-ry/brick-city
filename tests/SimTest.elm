@@ -8,7 +8,7 @@ import City.Economy as Economy
 import City.Persistence as Persistence
 import City.Sim as Sim
 import City.Templates as Templates exposing (CityPreset(..))
-import City.Types exposing (GameMode(..), SimSpeed(..), SimState, ViewMode(..))
+import City.Types exposing (ElementCategory(..), GameMode(..), SimSpeed(..), SimState, ViewMode(..))
 import Dict
 import Expect
 import I18n exposing (Language(..))
@@ -149,7 +149,22 @@ suite =
                     let
                         city =
                             emptyCity Fi
-                                |> (\c -> { c | mode = Sim { funds = 777, month = 14, speed = Fastest, history = [ 800, 790 ] } })
+                                |> (\c ->
+                                        { c
+                                            | mode =
+                                                Sim
+                                                    { state0
+                                                        | funds = 777
+                                                        , month = 14
+                                                        , speed = Fastest
+                                                        , history = [ 800, 790 ]
+                                                        , lots = Dict.fromList [ ( ( 1, 2 ), { category = Residential, occupants = 9 } ) ]
+                                                        , demand = { residential = 0.5, commercial = -0.25, industrial = 1 }
+                                                        , lastIncome = 12
+                                                        , lastUpkeep = 4
+                                                    }
+                                        }
+                                   )
                     in
                     Persistence.encodeCityJson city
                         |> Persistence.decodeCityJson

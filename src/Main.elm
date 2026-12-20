@@ -718,6 +718,22 @@ tickSim dt model =
             ( model, Cmd.none )
 
 
+{-| City statistics; in a Sim city the population is its actual residents.
+-}
+cityStats : CityGrid -> City.Types.CityStats
+cityStats city =
+    let
+        stats =
+            Stats.computeStats city
+    in
+    case Sim.simState city of
+        Just state ->
+            { stats | population = Sim.population city state }
+
+        Nothing ->
+            stats
+
+
 {-| Money left for building, if the city is a Sim city.
 -}
 simBudget : Model -> Maybe Int
@@ -2755,7 +2771,7 @@ view model =
                 , savedCity = model.savedCity
                 , previewSource = model.menuPreviewSource
                 , previewCity = displayedMenuCity model
-                , previewStats = Stats.computeStats (displayedMenuCity model)
+                , previewStats = cityStats (displayedMenuCity model)
                 , meshes = model.meshes
                 , camera = model.menuCamera
                 , time = model.time
@@ -2808,7 +2824,7 @@ view model =
         _ ->
             CityView.viewCity
                 { city = model.city
-                , stats = Stats.computeStats model.city
+                , stats = cityStats model.city
                 , meshes = model.meshes
                 , camera = model.camera
                 , selectedLot = model.selectedLot

@@ -28,6 +28,7 @@ and `Pages.Shipyard` (`brick-sails`):
 import City.I18n as T
 import City.Mesh as Mesh exposing (MeshCache)
 import City.Render as Render
+import City.Sim as Sim
 import City.Stats as Stats
 import City.Templates as Templates exposing (CityPreset(..))
 import City.Types exposing (CityGrid, CityRoom, CityStats, RoomConnection(..), RoomRole(..))
@@ -523,8 +524,16 @@ previewStat icon labelText valueText =
 viewContinueCard : Language -> Time.Zone -> SavedCitySummary -> Bool -> Bool -> msg -> Html msg
 viewContinueCard lang zone saved xboxConnected focused onContinue =
     let
-        stats =
+        baseStats =
             Stats.computeStats saved.city
+
+        stats =
+            case Sim.simState saved.city of
+                Just state ->
+                    { baseStats | population = Sim.population saved.city state }
+
+                Nothing ->
+                    baseStats
 
         timeLabel =
             case saved.savedAt of

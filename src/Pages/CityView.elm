@@ -29,6 +29,7 @@ import City.Render as Render
 import City.Sim as Sim
 import City.Templates as Templates exposing (Template)
 import City.Types exposing (CityGrid, CityRoom, CityStats, ElementCategory(..), GameMode(..), LotCoord, LotElement, RoomConnection(..), RoomRole(..), SimSpeed(..), SimState)
+import City.Zones as Zones
 import DesignTokens.Colors as Brand
 import Dict
 import FeatherIcons
@@ -44,6 +45,7 @@ import Json.Decode as Decode
 import Pages.MainMenu as MainMenu
 import QRCode
 import Render.Camera as Camera exposing (Camera, Navigation(..))
+import Set
 import Svg.Attributes as SvgAttr
 import UI.CameraGlobe as CameraGlobe
 
@@ -162,6 +164,7 @@ viewCity cfg =
             , hoveredLot = cfg.hoveredLot
             , peers = cfg.room.peers
             , mySlot = cfg.room.mySlot
+            , warnLots = noRoadLots cfg.city
             , time = cfg.time
             , width = cfg.width
             , height = cfg.height
@@ -457,7 +460,7 @@ simHud lang state actions =
                 , Attr.attribute "aria-pressed" (boolAttr active)
                 , Attr.attribute "data-testid" ("sim-speed-" ++ Sim.speedToString speed)
                 , Attr.class
-                    ("touch-target inline-flex items-center justify-center min-w-8 h-8 px-1.5 rounded-full text-[11px] font-extrabold cursor-pointer transition-colors "
+                    ("touch-target inline-flex items-center justify-center min-w-7 sm:min-w-8 h-8 px-1 sm:px-1.5 rounded-full text-[11px] font-extrabold cursor-pointer transition-colors "
                         ++ (if active then
                                 "bg-brand-yellow text-brand"
 
@@ -476,12 +479,15 @@ simHud lang state actions =
 
         funds =
             T.nupit lang state.funds
+
+        divider =
+            span [ Attr.class "hidden sm:block w-px h-3.5 bg-white/15 shrink-0" ] []
     in
     div
-        [ Attr.class "absolute top-[6.25rem] lg:top-16 sm:short:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-auto"
+        [ Attr.class "absolute top-[6.75rem] lg:top-16 sm:short:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-auto"
         , Attr.attribute "data-testid" "sim-hud"
         ]
-        [ div [ Attr.class "inline-flex items-center gap-2 h-10 pl-3.5 pr-1 rounded-full bg-slate-900/85 backdrop-blur-md border border-brand-yellow/40 shadow-lg text-xs whitespace-nowrap" ]
+        [ div [ Attr.class "inline-flex items-center gap-1.5 sm:gap-2 h-10 pl-2.5 sm:pl-3.5 pr-1 rounded-full bg-slate-900/85 backdrop-blur-md border border-brand-yellow/40 shadow-lg text-xs whitespace-nowrap" ]
             [ span
                 [ Attr.class
                     ("inline-flex items-center gap-1.5 font-mono font-bold tabular-nums "
@@ -496,8 +502,14 @@ simHud lang state actions =
                 , Attr.attribute "aria-label" (T.simFundsLabel lang ++ ": " ++ funds)
                 , Attr.attribute "data-testid" "sim-funds"
                 ]
-                [ iconOf FeatherIcons.disc, text funds ]
-            , span [ Attr.class "w-px h-3.5 bg-white/15 shrink-0" ] []
+                [ iconOf FeatherIcons.disc
+                , span [ Attr.class "sm:hidden" ] [ text (String.fromInt state.funds) ]
+                , span [ Attr.class "hidden sm:inline" ] [ text funds ]
+                ]
+            , netBadge lang state
+            , divider
+            , demandMeters lang state.demand
+            , divider
             , span
                 [ Attr.class "inline-flex items-center gap-1.5 text-slate-200 font-semibold"
                 , Attr.title date
@@ -507,7 +519,7 @@ simHud lang state actions =
                 , span [ Attr.class "hidden sm:inline" ] [ text date ]
                 , span [ Attr.class "sm:hidden font-mono" ] [ text (T.simDateShort (Sim.monthOfYear state) (Sim.year state)) ]
                 ]
-            , span [ Attr.class "w-px h-3.5 bg-white/15 shrink-0" ] []
+            , divider
             , div [ Attr.class "inline-flex items-center gap-0.5", Attr.attribute "role" "group", Attr.attribute "aria-label" (T.tr lang "Game speed" "Pelinopeus") ]
                 [ speedButton Paused (iconOf FeatherIcons.pause)
                 , speedButton Normal (iconOf FeatherIcons.play)
@@ -516,6 +528,164 @@ simHud lang state actions =
                 ]
             ]
         ]
+
+
+{-| Zone lots of a Sim city with no road access, for the red frames.
+-}
+noRoadLots : CityGrid -> List LotCoord
+noRoadLots city =
+    if Sim.isSim city then
+        let
+            access =
+                Zones.roadAccessSet city
+        in
+        city.lots
+            |> Dict.filter (\key el -> Zones.zoneOf el /= Nothing && not (Set.member key access))
+            |> Dict.keys
+            |> List.map (\( r, c ) -> { row = r, col = c })
+
+    else
+        []
+
+
+{-| Last month's taxes minus upkeep, e.g. "+12".
+-}
+netBadge : Language -> SimState -> Html msg
+netBadge lang state =
+    let
+        net =
+            state.lastIncome - state.lastUpkeep
+
+        tip =
+            T.simNetTooltip lang state.lastIncome state.lastUpkeep
+    in
+    span
+        [ Attr.class
+            ("font-mono font-bold tabular-nums text-[11px] "
+                ++ (if net < 0 then
+                        "text-rose-300"
+
+                    else
+                        "text-emerald-300"
+                   )
+            )
+        , Attr.title tip
+        , Attr.attribute "aria-label" tip
+        , Attr.attribute "data-testid" "sim-net"
+        ]
+        [ text
+            ((if net > 0 then
+                "+"
+
+              else
+                ""
+             )
+                ++ String.fromInt net
+                ++ T.simPerMonthSuffix lang
+            )
+        ]
+
+
+{-| Three small bars for residential, commercial and industrial demand,
+growing up (green) or down (red) from a middle line.
+-}
+demandMeters : Language -> City.Types.Demand -> Html msg
+demandMeters lang demand =
+    let
+        bar letter colour value =
+            let
+                pct =
+                    round (abs (clamp -1 1 value) * 50)
+
+                positive =
+                    value >= 0
+            in
+            span [ Attr.class "inline-flex flex-col items-center gap-0.5" ]
+                [ span [ Attr.class "relative w-1.5 h-5 rounded-sm bg-white/10 overflow-hidden" ]
+                    [ span
+                        [ Attr.class "absolute left-0 right-0"
+                        , Attr.style "background" colour
+                        , Attr.style "height" (String.fromInt pct ++ "%")
+                        , Attr.style
+                            (if positive then
+                                "bottom"
+
+                             else
+                                "top"
+                            )
+                            "50%"
+                        , Attr.style "opacity"
+                            (if positive then
+                                "1"
+
+                             else
+                                "0.55"
+                            )
+                        ]
+                        []
+                    , span [ Attr.class "absolute left-0 right-0 top-1/2 h-px bg-white/40" ] []
+                    ]
+                , span [ Attr.class "text-[8px] leading-none font-extrabold text-slate-300" ] [ text letter ]
+                ]
+
+        tip =
+            T.simDemandTooltip lang demand
+    in
+    span
+        [ Attr.class "inline-flex items-end gap-1"
+        , Attr.title tip
+        , Attr.attribute "aria-label" tip
+        , Attr.attribute "role" "img"
+        , Attr.attribute "data-testid" "sim-demand"
+        ]
+        [ bar (T.zoneLetter lang Residential) Brand.rainbowMediumGreen demand.residential
+        , bar (T.zoneLetter lang Commercial) Brand.rainbowBrightLightBlue demand.commercial
+        , bar (T.zoneLetter lang Industrial) Brand.legoYellow demand.industrial
+        ]
+
+
+{-| Sim details of a lot in the inspector: residents or jobs, missing road,
+upkeep.
+-}
+simLotDetails : Language -> CityGrid -> LotCoord -> LotElement -> Html msg
+simLotDetails lang city coord el =
+    case Sim.simState city of
+        Just state ->
+            let
+                key =
+                    ( coord.row, coord.col )
+
+                upkeep =
+                    Zones.upkeep el
+            in
+            case Zones.zoneOf el of
+                Just zone ->
+                    div [ Attr.class "flex flex-col gap-1", Attr.attribute "data-testid" "lot-sim-details" ]
+                        [ p [ Attr.class "text-[11px] font-mono font-bold text-slate-100" ]
+                            [ text (T.simOccupantsLabel lang zone (Sim.occupantsOn state key el) (Zones.capacity el)) ]
+                        , if Zones.hasRoadAccess city key then
+                            text ""
+
+                          else
+                            p
+                                [ Attr.class "flex items-center gap-1.5 px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[11px] font-bold"
+                                , Attr.attribute "data-testid" "lot-no-road"
+                                ]
+                                [ FeatherIcons.alertTriangle |> FeatherIcons.withSize 12 |> FeatherIcons.toHtml []
+                                , span [] [ text (T.simNoRoadNotice lang) ]
+                                ]
+                        ]
+
+                Nothing ->
+                    if upkeep > 0 then
+                        p [ Attr.class "text-[11px] font-mono text-slate-300", Attr.attribute "data-testid" "lot-sim-details" ]
+                            [ text (T.simUpkeepLabel lang upkeep) ]
+
+                    else
+                        text ""
+
+        Nothing ->
+            text ""
 
 
 walkBanner : Language -> Bool -> Bool -> Html msg
@@ -742,6 +912,12 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang xboxConnecte
 
                     Nothing ->
                         p [ Attr.class "text-[11px] text-slate-300 leading-snug short:hidden" ] [ text (T.emptyLotHint lang) ]
+                , case maybeEl of
+                    Just el ->
+                        simLotDetails lang city coord el
+
+                    Nothing ->
+                        text ""
                 ]
             , button
                 [ Attr.type_ "button"

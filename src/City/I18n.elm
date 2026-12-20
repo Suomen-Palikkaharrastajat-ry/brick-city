@@ -109,12 +109,18 @@ module City.I18n exposing
     , simCannotAffordNotice
     , simDateLabel
     , simDateShort
+    , simDemandTooltip
     , simFundsLabel
     , simGridLockedHint
+    , simNetTooltip
     , simNoResizeNotice
+    , simNoRoadNotice
     , simNoRoomsNotice
+    , simOccupantsLabel
     , simOverBudgetNotice
+    , simPerMonthSuffix
     , simSpeedLabel
+    , simUpkeepLabel
     , startBuildingButton
     , starterLayoutLabel
     , statBuildings
@@ -139,6 +145,7 @@ module City.I18n exposing
     , uploadLdrawLabel
     , walkHint
     , youTag
+    , zoneLetter
     )
 
 {-| Finnish and English localization for Brick City (`brick-city`).
@@ -147,7 +154,8 @@ all other Brick Family applications.
 -}
 
 import City.Templates exposing (CityPreset(..))
-import City.Types exposing (BoundsIssue(..), ElementCategory(..), SimSpeed(..))
+import City.Types exposing (BoundsIssue(..), Demand, ElementCategory(..), SimSpeed(..))
+import City.Zones exposing (Zone(..))
 import I18n exposing (Language(..))
 import Time exposing (Month(..))
 
@@ -722,6 +730,99 @@ simOverBudgetNotice lang missing =
     tr lang
         ("Not enough money to save: " ++ nupit lang missing ++ " short. Remove or recolour bricks.")
         ("Rahat eivät riitä tallennukseen: puuttuu " ++ nupit lang missing ++ ". Poista palikoita tai vaihda halvempi väri.")
+
+
+{-| Tooltip of last month's net income.
+-}
+simNetTooltip : Language -> Int -> Int -> String
+simNetTooltip lang income upkeep =
+    tr lang
+        ("Last month: taxes " ++ nupit lang income ++ ", upkeep " ++ nupit lang upkeep)
+        ("Viime kuussa: verot " ++ nupit lang income ++ ", ylläpito " ++ nupit lang upkeep)
+
+
+{-| Suffix for an amount per month: "/mo" or "/kk".
+-}
+simPerMonthSuffix : Language -> String
+simPerMonthSuffix lang =
+    tr lang "/mo" "/kk"
+
+
+demandWord : Language -> Float -> String
+demandWord lang value =
+    if value > 0.33 then
+        tr lang "high" "suuri"
+
+    else if value > 0.05 then
+        tr lang "some" "jonkin verran"
+
+    else if value < -0.05 then
+        tr lang "too many" "liikaa"
+
+    else
+        tr lang "none" "ei"
+
+
+{-| Tooltip of the RCI demand meters.
+-}
+simDemandTooltip : Language -> Demand -> String
+simDemandTooltip lang d =
+    tr lang
+        ("Demand: residential " ++ demandWord lang d.residential ++ ", commercial " ++ demandWord lang d.commercial ++ ", industrial " ++ demandWord lang d.industrial)
+        ("Kysyntä: asuminen " ++ demandWord lang d.residential ++ ", liike " ++ demandWord lang d.commercial ++ ", teollisuus " ++ demandWord lang d.industrial)
+
+
+{-| One-letter zone label for the demand meters: R/C/I or A/L/T.
+-}
+zoneLetter : Language -> ElementCategory -> String
+zoneLetter lang category =
+    case category of
+        Residential ->
+            tr lang "R" "A"
+
+        Commercial ->
+            tr lang "C" "L"
+
+        Industrial ->
+            tr lang "I" "T"
+
+        _ ->
+            ""
+
+
+{-| Residents or jobs of a zone lot, e.g. "Residents 12 / 23".
+-}
+simOccupantsLabel : Language -> Zone -> Int -> Int -> String
+simOccupantsLabel lang zone current capacity =
+    let
+        counts =
+            String.fromInt current ++ " / " ++ String.fromInt capacity
+    in
+    case zone of
+        ResidentialZone ->
+            tr lang ("Residents " ++ counts) ("Asukkaita " ++ counts)
+
+        CommercialZone ->
+            tr lang ("Shop jobs " ++ counts) ("Liikkeen työpaikkoja " ++ counts)
+
+        IndustrialZone ->
+            tr lang ("Factory jobs " ++ counts) ("Tehtaan työpaikkoja " ++ counts)
+
+
+{-| Warning on a zone lot with no road access.
+-}
+simNoRoadNotice : Language -> String
+simNoRoadNotice lang =
+    tr lang
+        "No road: build a road next to this lot, linked to the edge of the map."
+        "Ei tietä: rakenna viereen tie, joka yhtyy kartan reunaan."
+
+
+{-| Monthly upkeep of a road or service lot.
+-}
+simUpkeepLabel : Language -> Int -> String
+simUpkeepLabel lang amount =
+    tr lang ("Upkeep " ++ nupit lang amount ++ "/mo") ("Ylläpito " ++ nupit lang amount ++ "/kk")
 
 
 {-| Heading for a lot's brick value in the editor.

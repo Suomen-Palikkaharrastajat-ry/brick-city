@@ -3,10 +3,12 @@ module City.Types exposing
     , CityGrid
     , CityRoom
     , CityStats
+    , Demand
     , ElementCategory(..)
     , GameMode(..)
     , LotCoord
     , LotElement
+    , LotSim
     , LotState(..)
     , PeerPresence
     , RoomConnection(..)
@@ -210,6 +212,9 @@ type SimSpeed
   - `month`: months since the city was founded (0 = January of year 1)
   - `speed`: clock speed, kept so a reloaded city resumes as it was
   - `history`: funds at the end of each month, newest first, capped
+  - `lots`: residents or jobs on each zone lot (see `LotSim`)
+  - `demand`: the RCI demand meters, -1 to 1, from the last month
+  - `lastIncome`, `lastUpkeep`: taxes and upkeep booked last month
 
 -}
 type alias SimState =
@@ -217,6 +222,30 @@ type alias SimState =
     , month : Int
     , speed : SimSpeed
     , history : List Int
+    , lots : Dict ( Int, Int ) LotSim
+    , demand : Demand
+    , lastIncome : Int
+    , lastUpkeep : Int
+    }
+
+
+{-| Residents (residential zone) or jobs (commercial and industrial) filled on
+one lot, and the lot type they were counted for: when a lot's type changes,
+its count starts again from zero.
+-}
+type alias LotSim =
+    { category : ElementCategory
+    , occupants : Int
+    }
+
+
+{-| Demand for residential, commercial and industrial zones, from -1 (people
+or businesses leave) to 1 (they move in as fast as they can).
+-}
+type alias Demand =
+    { residential : Float
+    , commercial : Float
+    , industrial : Float
     }
 
 

@@ -60,8 +60,9 @@ building does.
   costs a larger fixed fee; the building stays and its residents or jobs start
   again from zero under the new zone; **roads** have a build
   cost and a monthly upkeep; **parks** cost upkeep.
-- **Monthly income** comes from taxes: one rate for residents and one for
-  businesses, adjustable later; fixed rates in v1.
+- **Monthly income** comes from taxes, fixed in v1: 0.25 per resident,
+  0.40 per shop job and 0.30 per factory job. **Upkeep** per month: road 2,
+  civic 3, park and canal 1.
 - **Bankruptcy**: below zero the player can't build; after a number of
   months in debt the game ends (or offers a loan). This is the only way to lose.
 
@@ -76,6 +77,9 @@ toast announces each one, and reached milestones are saved in `SimState`.
 
 Each zoned lot gets a **capacity** from its bricks: its built volume
 (the sum of footprint × plates over its parts), with a bonus for windows.
+In v1: residential volume ÷ 4 + 2 per window, commercial ÷ 6 + 1 per window,
+industrial ÷ 5. A micro house holds 23 residents and pays back its 120 nupit
+in about 21 months.
 
 - **Residential** → homes (max residents).
 - **Commercial** → shop jobs; earns more with more residents nearby.
@@ -143,8 +147,9 @@ Balance numbers live only in `SimConfig`, so tuning doesn't touch the logic.
    prices and deltas.
 2. **Sim core** (done): `GameMode`, `SimState`, persistence, "New Sim city" in the
    menu, the budget charged on save, the monthly clock with pause and speed, and the budget/date HUD.
-3. **Zones at work**: capacity, road access, fill, taxes, upkeep, RCI meters,
-   lot inspector details, zone tint and no-road markers.
+3. **Zones at work** (done): capacity, road access, residents and jobs moving
+   in and out, taxes, upkeep, RCI meters, lot inspector details, red frames
+   on zone lots with no road. Zone colour tints are left for later.
 4. **Neighbours and balance**: land value, pollution, parks; bankruptcy;
    population milestones and grid unlocks; rezoning fee; history graphs; tune `SimConfig` by playing.
 5. **Multiplayer** (later): shared budget run by the room's host; the host's
