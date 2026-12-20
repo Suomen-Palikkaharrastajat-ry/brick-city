@@ -2,6 +2,8 @@ import './main.css'
 import { initBricksRuntime } from './vendor/packages/brick-frame-viewport/runtime/initBricksRuntime.js'
 import { initThumbnails } from './vendor/packages/brick-frame-viewport/runtime/thumbnail-pipeline.js'
 import { setupGamepad } from './vendor/packages/brick-frame-game/runtime/gamepad.js'
+import { createQrCameraScanner } from './vendor/packages/brick-frame-game/runtime/qr-camera-scanner.js'
+import { setupBuilderShare } from './vendor/packages/brick-frame-game/runtime/builder-share.js'
 import {
   decodeHashToByteArray,
   readAudioMuted,
@@ -111,9 +113,17 @@ const runtime = initBricksRuntime({
 
 const ports = runtime.app?.ports
 
+const qrScanner = createQrCameraScanner(ports)
+
 setupGameRuntime(ports, {
   storagePrefix: 'city',
   audioEngine,
+  qrScanner,
+})
+
+setupBuilderShare(ports, {
+  defaultIoFilename: 'lot.io',
+  qrScanner,
 })
 
 setupGamepad(ports, {

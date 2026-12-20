@@ -234,6 +234,8 @@ type Msg
     | FullscreenChanged Bool
     | ToggleMute
     | BuildMsg Build.Msg
+    | QrCodeScanned String
+    | QrScannerError String
     | GamepadUpdated Gamepad.State
     | QualityLoaded String
     | QualityModeLoaded String
@@ -2081,6 +2083,30 @@ updatePage msg model =
                 Nothing ->
                     ( model, Cmd.none )
 
+        QrCodeScanned raw ->
+            case ( model.viewMode, model.builder ) of
+                ( LotEditorPage, Just build ) ->
+                    let
+                        ( nextBuild, buildCmd, outcome ) =
+                            Build.update (Build.ScannedCode raw) build
+                    in
+                    applyBuildOutcome nextBuild buildCmd outcome model
+
+                _ ->
+                    ( model, Cmd.none )
+
+        QrScannerError err ->
+            case ( model.viewMode, model.builder ) of
+                ( LotEditorPage, Just build ) ->
+                    let
+                        ( nextBuild, buildCmd, outcome ) =
+                            Build.update (Build.ScannerFailed err) build
+                    in
+                    applyBuildOutcome nextBuild buildCmd outcome model
+
+                _ ->
+                    ( model, Cmd.none )
+
         GamepadUpdated raw ->
             handleGamepadUpdate raw model
 
@@ -2975,6 +3001,8 @@ subscriptions model =
         , GamePorts.qualityLoaded QualityLoaded
         , GamePorts.qualityModeLoaded QualityModeLoaded
         , GamePorts.qualityStepDown QualityStepDown
+        , GamePorts.qrCodeScanned QrCodeScanned
+        , GamePorts.qrScannerError QrScannerError
         , Browser.Events.onAnimationFrameDelta AnimationTick
         , Ports.cityRoomStateChanged RoomStateChanged
         , Ports.cityRemoteSnapshot RemoteSnapshotReceived
