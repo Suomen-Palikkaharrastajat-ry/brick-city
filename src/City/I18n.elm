@@ -15,6 +15,9 @@ module City.I18n exposing
     , boundsExceededShort
     , boundsIssueText
     , boundsSafeShort
+    , brickValueHeading
+    , brickValueHint
+    , brickValueShort
     , builderNameLabel
     , buildersHeading
     , cancelButton
@@ -62,6 +65,9 @@ module City.I18n exposing
     , loadingBricksLabel
     , lotLabel
     , lotTemplatesToggle
+    , lotTypeAutoHint
+    , lotTypeAutoLabel
+    , lotTypeHeading
     , menuButton
     , modeOrbitLabel
     , modeTopDownLabel
@@ -70,6 +76,7 @@ module City.I18n exposing
     , modeWalkShort
     , muteLabel
     , newCityHeading
+    , nupit
     , offlineSaveNotice
     , partCountShort
     , pasteBuildHint
@@ -81,6 +88,7 @@ module City.I18n exposing
     , previewSavedLabel
     , qrInviteHint
     , quickTemplatesLabel
+    , rebuildChangeLabel
     , roomCopiedToast
     , roomHeading
     , roomSharingTab
@@ -524,6 +532,82 @@ categoryLabel lang category =
 
         Custom ->
             tr lang "Custom" "Oma malli"
+
+
+{-| An amount of Sim mode money: "1 nuppi", "245 nuppia" / "1 stud", "245 studs".
+-}
+nupit : Language -> Int -> String
+nupit lang amount =
+    let
+        n =
+            String.fromInt amount
+    in
+    if abs amount == 1 then
+        tr lang (n ++ " stud") (n ++ " nuppi")
+
+    else
+        tr lang (n ++ " studs") (n ++ " nuppia")
+
+
+{-| Heading for a lot's brick value in the editor.
+-}
+brickValueHeading : Language -> String
+brickValueHeading lang =
+    tr lang "Brick value" "Palikoiden arvo"
+
+
+{-| Short brick value for compact rows, e.g. "245 studs".
+-}
+brickValueShort : Language -> Int -> String
+brickValueShort lang amount =
+    tr lang ("Value " ++ nupit lang amount) ("Arvo " ++ nupit lang amount)
+
+
+{-| How brick prices work.
+-}
+brickValueHint : Language -> String
+brickValueHint lang =
+    tr lang
+        "Studs × plates per brick. Rare colours ×1.5, transparent ×2. Removed bricks refund half."
+        "Nuppia × levyjä per palikka. Harvinaiset värit ×1,5, läpinäkyvät ×2. Poistetuista palikoista saa puolet takaisin."
+
+
+{-| Cost of this edit compared to the lot as it was opened.
+-}
+rebuildChangeLabel : Language -> Int -> String
+rebuildChangeLabel lang net =
+    let
+        signed =
+            if net > 0 then
+                "+" ++ nupit lang net
+
+            else
+                nupit lang net
+    in
+    tr lang ("This edit: " ++ signed) ("Tämä muutos: " ++ signed)
+
+
+{-| Heading for the lot type picker in the editor.
+-}
+lotTypeHeading : Language -> String
+lotTypeHeading lang =
+    tr lang "Lot type" "Tontin tyyppi"
+
+
+{-| Picker label for letting the game guess the lot type on save.
+-}
+lotTypeAutoLabel : Language -> String
+lotTypeAutoLabel lang =
+    tr lang "Detect" "Tunnista"
+
+
+{-| Explains the automatic lot type.
+-}
+lotTypeAutoHint : Language -> String
+lotTypeAutoHint lang =
+    tr lang
+        "Guessed from colours and height when you save."
+        "Arvataan väreistä ja korkeudesta tallennettaessa."
 
 
 {-| Height unit label (plates).

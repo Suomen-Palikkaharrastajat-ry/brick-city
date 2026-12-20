@@ -40,12 +40,13 @@ Wraps `Studio.Core` with:
 -}
 
 import City.Bounds as Bounds
+import City.Economy as Economy
 import City.Editor as Editor exposing (PartCategory, PartDrawer(..), PartEntry, Swatch)
 import City.I18n as T
 import City.Ingest as Ingest
 import City.LotGuide as LotGuide
 import City.Templates as Templates exposing (Template)
-import City.Types exposing (ElementCategory, LotCoord)
+import City.Types exposing (ElementCategory(..), LotCoord)
 import DesignTokens.Colors as Brand
 import Dict exposing (Dict)
 import FeatherIcons
@@ -106,6 +107,7 @@ type alias Model =
     , activePart : String
     , recentParts : List String
     , tidyFixes : List Health.Fix
+    , originalDocument : Document
     , measuredBounds : Bounds.DocumentBounds
     , hasBoundsViolation : Bool
     , xboxConnected : Bool
@@ -146,6 +148,7 @@ type Msg
     | ApplyTemplate Template
     | ToggleBaseLock
     | NameChanged String
+    | CategoryChanged ElementCategory
     | PasteTextChanged String
     | SubmitPaste
     | UploadLdrawFile
@@ -238,6 +241,7 @@ init config coord initial =
             , activePart = "3005.dat"
             , recentParts = initialRecentParts
             , tidyFixes = computeTidyFixes fittedStudio
+            , originalDocument = initial.document
             , measuredBounds = initialMeasure.measuredBounds
             , hasBoundsViolation = initialMeasure.hasBoundsViolation
             , xboxConnected = False
@@ -786,6 +790,9 @@ updateModel msg model =
         NameChanged nextName ->
             ( { model | elementName = nextName }, Cmd.none, Stay )
 
+        CategoryChanged category ->
+            ( { model | elementCategory = category }, Cmd.none, Stay )
+
         PasteTextChanged textVal ->
             ( { model | pasteText = textVal, pasteError = Nothing }, Cmd.none, Stay )
 
@@ -841,6 +848,7 @@ loadImportedInput raw model =
                         { closed
                             | studio = fittedStudio
                             , elementName = decoded.title
+                            , elementCategory = City.Types.Custom
                             , templateId = Nothing
                             , baseLocked = Editor.baseplateIntact decoded.document
                             , pasteText = ""
@@ -1202,6 +1210,15 @@ topBar model heightPlates hasViolations =
                 , span [ Attr.class "text-slate-400 hidden sm:inline shrink-0" ]
                     [ FeatherIcons.edit |> FeatherIcons.withSize 12 |> FeatherIcons.toHtml [] ]
                 ]
+            , button
+                [ Attr.type_ "button"
+                , onClick (SelectTab LimitsTab)
+                , Attr.attribute "data-testid" "lot-type-chip"
+                , Attr.title (T.lotTypeHeading lang)
+                , Attr.attribute "aria-label" (T.lotTypeHeading lang ++ ": " ++ lotTypeName lang model.elementCategory)
+                , Attr.class "touch-target hidden sm:inline-flex items-center h-10 px-3 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 text-[11px] font-bold text-slate-200 cursor-pointer shadow-lg hover:border-white/30 shrink-0"
+                ]
+                [ text (lotTypeName lang model.elementCategory) ]
             ]
         , div [ Attr.class "pointer-events-auto flex items-center gap-1.5 ml-auto" ]
             [ button
@@ -2031,6 +2048,8 @@ viewLimitsModal model measured =
                     [ text ("X: " ++ String.fromInt (round measured.minX) ++ ".." ++ String.fromInt (round measured.maxX) ++ " • Z: " ++ String.fromInt (round measured.minZ) ++ ".." ++ String.fromInt (round measured.maxZ)) ]
                 ]
             ]
+        , viewBrickValue model doc
+        , viewLotTypePicker model
         , case validation of
             Ok _ ->
                 p [ Attr.class "p-3 rounded-2xl bg-emerald-950/60 border border-emerald-500/40 text-xs text-emerald-300 font-semibold" ]
@@ -2071,6 +2090,101 @@ viewLimitsModal model measured =
               else
                 text ""
             ]
+        ]
+
+
+{-| The lot's brick value, and what this edit adds or refunds compared to
+the lot as it was opened.
+-}
+viewBrickValue : Model -> Document -> Html Msg
+viewBrickValue model doc =
+    let
+        lang =
+            model.language
+
+        change =
+            Economy.rebuildCost model.originalDocument doc
+    in
+    div
+        [ Attr.class "p-3 rounded-2xl bg-slate-800/75 border border-white/10 flex flex-col gap-1"
+        , Attr.attribute "data-testid" "brick-value"
+        ]
+        [ div [ Attr.class "flex items-baseline justify-between gap-2" ]
+            [ p [ Attr.class "text-xs font-semibold text-slate-300" ] [ text (T.brickValueHeading lang) ]
+            , p [ Attr.class "text-sm font-mono font-extrabold text-brand-yellow" ]
+                [ text (T.nupit lang (Economy.documentCost doc)) ]
+            ]
+        , if change.added == 0 && change.refund == 0 then
+            text ""
+
+          else
+            p [ Attr.class "text-[11px] font-mono text-slate-300", Attr.attribute "data-testid" "brick-value-change" ]
+                [ text (T.rebuildChangeLabel lang change.net) ]
+        , p [ Attr.class "text-[11px] text-slate-400 leading-snug" ] [ text (T.brickValueHint lang) ]
+        ]
+
+
+{-| Lot types offered in the editor; `Custom` stands for "detect on save".
+-}
+lotTypeChoices : List ElementCategory
+lotTypeChoices =
+    [ Residential, Commercial, Industrial, Road, Park, Waterfront, Civic, Custom ]
+
+
+lotTypeName : Language -> ElementCategory -> String
+lotTypeName lang category =
+    if category == Custom then
+        T.lotTypeAutoLabel lang
+
+    else
+        T.categoryLabel lang category
+
+
+viewLotTypePicker : Model -> Html Msg
+viewLotTypePicker model =
+    let
+        lang =
+            model.language
+
+        chip category =
+            let
+                selected =
+                    model.elementCategory == category
+
+                label =
+                    lotTypeName lang category
+            in
+            button
+                [ Attr.type_ "button"
+                , onClick (CategoryChanged category)
+                , Attr.attribute "aria-pressed"
+                    (if selected then
+                        "true"
+
+                     else
+                        "false"
+                    )
+                , Attr.attribute "data-testid" ("lot-type-" ++ City.Types.categoryToString category)
+                , Attr.class
+                    ("px-2.5 py-1 rounded-full border text-[11px] font-bold cursor-pointer transition-all "
+                        ++ (if selected then
+                                "bg-brand-yellow border-brand-yellow text-brand"
+
+                            else
+                                "bg-white/5 border-white/15 text-slate-200 hover:bg-white/10"
+                           )
+                    )
+                ]
+                [ text label ]
+    in
+    div [ Attr.class "flex flex-col gap-1.5", Attr.attribute "data-testid" "lot-type-picker" ]
+        [ p [ Attr.class "text-xs font-semibold text-slate-300" ] [ text (T.lotTypeHeading lang) ]
+        , div [ Attr.class "flex flex-wrap gap-1.5" ] (List.map chip lotTypeChoices)
+        , if model.elementCategory == Custom then
+            p [ Attr.class "text-[11px] text-slate-400" ] [ text (T.lotTypeAutoHint lang) ]
+
+          else
+            text ""
         ]
 
 

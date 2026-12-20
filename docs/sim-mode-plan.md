@@ -130,7 +130,7 @@ Balance numbers live only in `SimConfig`, so tuning doesn't touch the logic.
 
 ## Phases
 
-1. **Groundwork**: keep the chosen category on save (fix the `inferCategory`
+1. **Groundwork** (done): keep the chosen category on save (fix the `inferCategory`
    bug, inferring only for imported custom lots); add a zone picker to the editor; add
    `City.Economy` and show each lot's brick value in Sandbox too. Tests for
    prices and deltas.

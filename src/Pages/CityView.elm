@@ -22,6 +22,7 @@ frosted-glass overlays:
 
 -}
 
+import City.Economy as Economy
 import City.I18n as T
 import City.Mesh exposing (MeshCache)
 import City.Render as Render
@@ -650,7 +651,7 @@ lotInspectorCard city coord hasClipboard showLotTemplates room lang xboxConnecte
                 , case maybeEl of
                     Just el ->
                         p [ Attr.class "text-[11px] font-mono text-slate-300" ]
-                            [ text (T.heightUnit lang el.heightPlates ++ " • " ++ T.partCountShort lang el.partCount) ]
+                            [ text (T.heightUnit lang el.heightPlates ++ " • " ++ T.partCountShort lang el.partCount ++ " • " ++ T.brickValueShort lang (Economy.documentCost el.document)) ]
 
                     Nothing ->
                         p [ Attr.class "text-[11px] text-slate-300 leading-snug short:hidden" ] [ text (T.emptyLotHint lang) ]

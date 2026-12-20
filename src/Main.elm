@@ -1891,7 +1891,15 @@ applyBuildOutcome nextBuild buildCmd outcome model =
                 nextEl =
                     { id = "lot-" ++ String.fromInt saved.coord.row ++ "-" ++ String.fromInt saved.coord.col ++ "-" ++ String.fromInt ts
                     , name = saved.name
-                    , category = Stats.inferCategory saved.document saved.heightPlates
+                    , category =
+                        -- Keep the type the template or the editor's picker set;
+                        -- guess only when it was left to "detect".
+                        case saved.category of
+                            City.Types.Custom ->
+                                Stats.inferCategory saved.document saved.heightPlates
+
+                            chosen ->
+                                chosen
                     , ldrawText = ldrawStr
                     , document = saved.document
                     , contentHash = hashLdrawText ldrawStr
