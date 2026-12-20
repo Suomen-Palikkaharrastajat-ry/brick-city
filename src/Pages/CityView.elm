@@ -31,6 +31,7 @@ import DesignTokens.Colors as Brand
 import Dict
 import FeatherIcons
 import Game.BuilderPad as BuilderPad
+import Game.QrShare as QrShare
 import Game.Quality exposing (QualityTier)
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, img, input, p, span, text)
@@ -1016,10 +1017,10 @@ miniMetric label value =
         ]
 
 
-viewQrBlock : String -> Html msg
-viewQrBlock roomUrl =
-    case QRCode.fromString roomUrl of
-        Ok qr ->
+viewQrBlock : Language -> String -> Html msg
+viewQrBlock lang roomUrl =
+    case QrShare.qrCode roomUrl of
+        QrShare.QrReady qr ->
             div [ Attr.class "flex justify-center" ]
                 [ div
                     [ Attr.style "background" Brand.legoWhite
@@ -1034,8 +1035,12 @@ viewQrBlock roomUrl =
                     ]
                 ]
 
-        Err _ ->
-            text ""
+        QrShare.TooLong _ ->
+            p
+                [ Attr.attribute "data-testid" "room-qrcode-too-long"
+                , Attr.class "text-[11px] text-amber-300 text-center"
+                ]
+                [ text (T.tr lang "Link is too long for a QR code — copy the link instead." "Linkki on liian pitkä QR-koodiksi — kopioi linkki sen sijaan.") ]
 
 
 collabPanel : CityRoom -> String -> Language -> String -> Bool -> Int -> Actions msg -> Html msg
@@ -1112,7 +1117,7 @@ collabPanel room roomCodeInput lang baseUrl xboxConnected modalCursor actions =
                         , span [] [ text (T.copyInviteLink lang) ]
                         ]
                     ]
-                , Lazy.lazy viewQrBlock roomUrl
+                , Lazy.lazy2 viewQrBlock lang roomUrl
                 , div [ Attr.class "flex flex-col gap-1.5" ]
                     [ span [ Attr.class "text-[11px] font-bold uppercase tracking-wider text-slate-400" ]
                         [ text (T.buildersHeading lang) ]

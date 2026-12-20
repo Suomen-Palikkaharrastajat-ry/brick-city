@@ -29,7 +29,6 @@ import City.Types exposing (CityGrid, CityRoom, ElementCategory(..), LotCoord, R
 import Dict
 import Expect
 import Game.Gamepad as Gamepad
-import Game.MoveMode exposing (StepSize(..))
 import Game.Quality exposing (QualityMode(..), QualityTier(..))
 import Html exposing (Html)
 import Html.Attributes as Attr
@@ -42,6 +41,7 @@ import Pages.CityView as CityView exposing (CityMenuModal(..))
 import Pages.MainMenu as MainMenu exposing (MainMenuActions, MainMenuViewData, MenuFocus(..), PreviewSource(..))
 import Render.Camera as Camera exposing (Navigation(..))
 import Studio.Core as Core
+import Studio.Step exposing (StepSize(..))
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector as Selector
@@ -546,8 +546,32 @@ suite =
                         ( added, _, _ ) =
                             Build.handleGamepad connectedPad { noEdges | a = True } initBuild
 
+                        ( yPressed, _, _ ) =
+                            Build.handleGamepad { connectedPad | y = True } { noEdges | y = True } added
+
                         ( rotated, _, _ ) =
-                            Build.handleGamepad connectedPad { noEdges | y = True } added
+                            Build.handleGamepad connectedPad noEdges yPressed
+
+                        ( yChordPressed, _, _ ) =
+                            Build.handleGamepad { connectedPad | y = True } { noEdges | y = True } added
+
+                        ( yChordTipped, _, _ ) =
+                            Build.handleGamepad { connectedPad | y = True, leftY = -1.0 } { noEdges | stickUp = True } yChordPressed
+
+                        ( yChordReleased, _, _ ) =
+                            Build.handleGamepad connectedPad noEdges yChordTipped
+
+                        addedPlacements =
+                            Document.mainPlacements (Build.document added)
+
+                        rotatedPlacements =
+                            Document.mainPlacements (Build.document rotated)
+
+                        tippedPlacements =
+                            Document.mainPlacements (Build.document yChordTipped)
+
+                        releasedPlacements =
+                            Document.mainPlacements (Build.document yChordReleased)
 
                         ( step1, _, _ ) =
                             Build.handleGamepad connectedPad { noEdges | l3 = True } rotated
@@ -590,6 +614,9 @@ suite =
                                 |> Query.has [ hintSelector "Start", hintSelector "B", hintSelector "R3", hintSelector "LB", hintSelector "RB", hintSelector "View", hintSelector "Y", hintSelector "RT", hintSelector "LT", hintSelector "X" ]
                         , \_ -> Expect.equal PlatesTilesTab tabbed.activeTab
                         , \_ -> Expect.equal (partCount initBuild + 1) (partCount added)
+                        , \_ -> Expect.notEqual (List.map .matrix addedPlacements) (List.map .matrix rotatedPlacements)
+                        , \_ -> Expect.notEqual (List.map .matrix addedPlacements) (List.map .matrix tippedPlacements)
+                        , \_ -> Expect.equal (List.map .matrix tippedPlacements) (List.map .matrix releasedPlacements)
                         , \_ -> Expect.equal (partCount initBuild) (partCount deleted)
                         , \_ -> Expect.equal ( HalfStud, Bit, Stud ) ( step1.stepSize, step2.stepSize, step3.stepSize )
                         , \_ -> Expect.greaterThan 0.01 (abs (orbited.studio.viewport.camera.azimuth - initBuild.studio.viewport.camera.azimuth))
