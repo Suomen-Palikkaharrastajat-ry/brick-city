@@ -14,6 +14,10 @@ building does.
 | Plot types | R / C / I zones, plus roads, parks and canals as infrastructure |
 | Time | Real time: one month every few seconds, with pause and speeds; paused while the editor is open |
 | Multiplayer | Solo first. Shared rooms stay Sandbox until a later phase |
+| Money unit | **Nupit** (studs): "nuppia" in Finnish, "studs" in English |
+| Colour and price | Rare colours cost more (tiers below) |
+| Goal | Endless, with population milestones; you lose only by going bankrupt |
+| Rezoning a built plot | Allowed for a fixed fee; the building stays, its fill starts from zero |
 
 ## What exists today
 
@@ -36,20 +40,35 @@ building does.
 
 ### Money
 
-- A Sim city starts with a budget, e.g. **5 000 mk** (the unit's name is open).
-- **Brick price** = footprint in studs × height in plates, with a minimum of 1.
-  A 1×1 plate costs 1, a 2×4 brick 24, and a 6×6 plate 36. Windows,
-  transparent parts and special pieces (lamps, plants, cones) get a fixed
-  extra charge. The `41539` baseplate is free.
+- Money is counted in **nupit** (studs). A Sim city starts with e.g. **5 000 nuppia**.
+- **Brick price** = footprint in studs × height in plates × colour factor,
+  rounded, with a minimum of 1. In common colours a 1×1 plate costs 1, a 2×4
+  brick 24, and a 6×6 plate 36. Windows and special pieces (lamps, plants,
+  cones) get a fixed extra charge. The `41539` baseplate is free.
+- **Colour tiers** (one table in `City.Economy`, keyed by LDraw colour code):
+  - *Common* ×1: black (0), white (15), light and dark bluish grey (71, 72),
+    tan (19), dark tan (28), reddish brown (70).
+  - *Standard* ×1.5: the other solid colours (red, blue, yellow, green, …).
+  - *Transparent* ×2: all trans colours (windows, lights, water).
+  - Colours not in the table count as Standard.
 - **Building or remodelling a lot** charges the difference: bricks added are paid in
   full, and bricks removed give 50 % back. The editor shows the running cost
   and the budget, and Save is disabled when the city can't afford it.
-- **Zoning** an empty plot costs a small fixed fee; **roads** have a build
+- **Zoning** an empty plot costs a small fixed fee. **Rezoning** a built plot
+  costs a larger fixed fee; the building stays and its residents or jobs start
+  again from zero under the new zone; **roads** have a build
   cost and a monthly upkeep; **parks** cost upkeep.
 - **Monthly income** comes from taxes: one rate for residents and one for
   businesses, adjustable later; fixed rates in v1.
 - **Bankruptcy**: below zero the player can't build; after a number of
-  months in debt the game ends (or offers a loan).
+  months in debt the game ends (or offers a loan). This is the only way to lose.
+
+### Milestones
+
+The game is endless. Population milestones (e.g. 500, 2 000, 5 000,
+10 000 residents) each give a one-off bonus of nupit and unlock the next
+grid size (a Sim city starts at 4×4 and grows to 5×5, 6×6 and 8×8). A
+toast announces each one, and reached milestones are saved in `SimState`.
 
 ### What a building produces
 
@@ -97,8 +116,8 @@ All rules are pure Elm modules, so they can be unit-tested without the renderer.
 
 | Module | Contents |
 |---|---|
-| `City.Economy` | `partCost : String -> Int`, `documentCost : Document -> Int`, `rebuildCost : Document -> Document -> Int` (delta with refund), using `knownCatalogPart` |
-| `City.Sim` | `SimState` (funds, month, speed, per-lot fill, demand, history), `SimConfig` (all tunable numbers in one record), `step : SimConfig -> CityGrid -> SimState -> SimState`, `roadAccess`, `landValue`, `capacity` |
+| `City.Economy` | colour tier table, `partCost : String -> Int -> Int` (part, colour), `documentCost : Document -> Int`, `rebuildCost : Document -> Document -> Int` (delta with refund), using `knownCatalogPart` |
+| `City.Sim` | `SimState` (funds, month, speed, per-lot fill, demand, history, milestones reached), `SimConfig` (all tunable numbers in one record), `step : SimConfig -> CityGrid -> SimState -> SimState`, `roadAccess`, `landValue`, `capacity` |
 | `City.Types` | `GameMode = Sandbox \| Sim SimState` on the city; zone = existing `ElementCategory` (R/C/I are zones; Road/Park/Waterfront are infrastructure; Civic/Custom are not offered in Sim mode) |
 | `City.Persistence` | Encode/decode `mode` and `SimState` as an optional field, so old saves load as Sandbox |
 | `Main` | `Time.every` subscription only when in Sim mode, on the city page and not paused; charge on `Build.Saved` |
@@ -119,8 +138,8 @@ Balance numbers live only in `SimConfig`, so tuning doesn't touch the logic.
    menu, the budget charged on save, the monthly clock with pause and speed, and the budget/date HUD.
 3. **Zones at work**: capacity, road access, fill, taxes, upkeep, RCI meters,
    lot inspector details, zone tint and no-road markers.
-4. **Neighbours and balance**: land value, pollution, parks; bankruptcy; a
-   starter Sim scenario; history graphs; tune `SimConfig` by playing.
+4. **Neighbours and balance**: land value, pollution, parks; bankruptcy;
+   population milestones and grid unlocks; rezoning fee; history graphs; tune `SimConfig` by playing.
 5. **Multiplayer** (later): shared budget run by the room's host; the host's
    clock is authoritative and `SimState` goes with snapshots in `city-sync.js`.
 
@@ -128,15 +147,8 @@ Each phase ships on its own and keeps Sandbox unchanged.
 
 ## Testing
 
-- Unit tests: brick prices, rebuild delta and refund, road access (connected or
+- Unit tests: brick prices and colour tiers, milestone unlocks, rebuild delta and refund, road access (connected or
   isolated), demand direction, `step` determinism, persistence round-trip (old
   saves decode as Sandbox).
 - UI flow tests in `tests/UiFlowTest.elm`: Save blocked when the budget is too low, clock
   paused in the editor.
-
-## Open questions
-
-- Name of the money unit (mk? palikka-euro?).
-- Should a part's colour affect its price (e.g. rare colours cost more)?
-- Is there a goal (population target, scenarios) or is it endless?
-- Can players change a built lot's zone, and at what cost?
