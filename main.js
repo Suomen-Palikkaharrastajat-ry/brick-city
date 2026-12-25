@@ -6,6 +6,10 @@ import { setupGamepad } from './vendor/packages/brick-frame-game/runtime/gamepad
 import { createQrCameraScanner } from './vendor/packages/brick-frame-game/runtime/qr-camera-scanner.js'
 import { setupBuilderShare } from './vendor/packages/brick-frame-game/runtime/builder-share.js'
 import {
+  postClubSessionState,
+  readClubVisitorFromUrl,
+} from './vendor/packages/brick-frame-game/runtime/club-bridge.js'
+import {
   decodeHashToByteArray,
   readAudioMuted,
   readLanguage,
@@ -115,11 +119,15 @@ const runtime = initBricksRuntime({
 const ports = runtime.app?.ports
 
 const qrScanner = createQrCameraScanner(ports)
+let clubVisitorName = readClubVisitorFromUrl().name
 
 setupGameRuntime(ports, {
   storagePrefix: 'city',
   audioEngine,
   qrScanner,
+  onClubVisitor: (ctx) => {
+    if (ctx.name) clubVisitorName = ctx.name
+  },
 })
 
 setupBuilderShare(ports, {
@@ -185,21 +193,36 @@ window.addEventListener('webglcontextrestored', () => console.warn('[brick-city]
 
 const citySync = createCitySyncManager(ports, signalingUrl)
 
+function reportCitySession(roomId) {
+  if (roomId) {
+    postClubSessionState({
+      game: 'city',
+      active: true,
+      kind: 'city',
+      code: roomId,
+      hash: roomShareHash(roomId),
+    })
+  } else {
+    postClubSessionState({ game: 'city', active: false })
+  }
+}
+
 function connectToRoom(roomId) {
   if (!roomId) return
   if (isRoomHostedLocally(roomId)) {
     const cached = readCachedRoomCity(roomId) || readStoredCityJson()
     citySync.createRoom({
       roomId,
-      name: 'Isäntä',
+      name: clubVisitorName || 'Isäntä',
       city: cached,
     })
   } else {
     citySync.joinRoom({
       roomId,
-      name: `Rakentaja ${Math.floor(Math.random() * 900 + 100)}`,
+      name: clubVisitorName || `Rakentaja ${Math.floor(Math.random() * 900 + 100)}`,
     })
   }
+  reportCitySession(roomId)
 }
 
 if (initialRoomId) {
@@ -270,6 +293,13 @@ ports?.createCityRoom?.subscribe(({ roomId }) => {
     try {
       window.history.replaceState(null, '', roomShareHash(roomId))
     } catch {}
+    reportCitySession(roomId)
+  }
+})
+
+ports?.joinCityRoom?.subscribe(({ roomId }) => {
+  if (roomId) {
+    reportCitySession(roomId)
   }
 })
 
@@ -279,6 +309,7 @@ ports?.leaveCityRoom?.subscribe(() => {
       window.history.replaceState(null, '', '#')
     }
   } catch {}
+  reportCitySession('')
 })
 
 initSnapshots(ports)
