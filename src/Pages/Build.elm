@@ -4,18 +4,23 @@ module Pages.Build exposing
     , Msg(..)
     , Outcome(..)
     , StepSize
+    , camera
     , document
     , handleGamepad
     , init
+    , initWithPartCache
     , resize
     , setBudget
+    , setCamera
     , setLanguage
+    , setMinSceneRadius
     , setSimContext
     , setXboxConnected
     , subscriptions
     , tickGamepad
     , update
     , view
+    , viewWithBackdrop
     )
 
 {-| 3D Microscale 8x8 Element Editor (`Pages.Build`) for Brick City.
@@ -74,7 +79,9 @@ import Json.Decode as Decode
 import Json.Encode as Encode
 import LDraw.Colors as Colors
 import LDraw.Document as Document exposing (Document)
+import LDraw.Resolve as Resolve exposing (PartCache)
 import Ports
+import Render.Camera as Camera exposing (Camera)
 import Set exposing (Set)
 import Studio.Core as Core
 import Studio.Health as Health
@@ -84,6 +91,7 @@ import Task
 import Time
 import UI.PartCard as PartCard
 import Viewport
+import WebGL
 
 
 {-| Organized drawer and overlay tabs in the 8x8 Element Editor.
@@ -230,10 +238,30 @@ init :
     -> LotCoord
     -> { name : String, category : ElementCategory, templateId : Maybe String, document : Document }
     -> ( Model, Cmd Msg )
-init config coord initial =
+init =
+    initWithPartCache Resolve.initCache
+
+
+{-| Initialize the Element Editor pre-seeded with `hostPartCache` so bricks
+already fetched by the City View render immediately without redundant fetches.
+-}
+initWithPartCache :
+    PartCache
+    ->
+        { ldrawBase : String
+        , ldrawFallbackBase : String
+        , supportsPointerEvents : Bool
+        , language : Language
+        , width : Int
+        , height : Int
+        }
+    -> LotCoord
+    -> { name : String, category : ElementCategory, templateId : Maybe String, document : Document }
+    -> ( Model, Cmd Msg )
+initWithPartCache hostPartCache config coord initial =
     let
         ( studio, studioCmd ) =
-            Core.init
+            Core.initWithPartCache hostPartCache
                 { ldrawBase = config.ldrawBase
                 , ldrawFallbackBase = config.ldrawFallbackBase
                 , defaultModelUrl = ""
@@ -1370,19 +1398,67 @@ canvasHeight model =
     max 180 (model.height - tabDrawerHeight model model.activeTab)
 
 
-{-| Render the full 3D Element Editor screen.
+{-| Current lot-local camera of the Element Editor.
+-}
+camera : Model -> Camera
+camera model =
+    model.studio.viewport.camera
+
+
+{-| Set the lot-local camera of the Element Editor (used to hand off the City
+View camera angle seamlessly on entry).
+-}
+setCamera : Camera -> Model -> Model
+setCamera cam model =
+    { model | studio = Core.setCamera cam model.studio }
+
+
+{-| Set a minimum `sceneRadius` (in LDU) on the editor camera so surrounding
+in-world city blocks stay inside the far clip plane.
+-}
+setMinSceneRadius : Float -> Model -> Model
+setMinSceneRadius radius model =
+    { model | studio = Core.setMinSceneRadius radius model.studio }
+
+
+{-| Render the full 3D Element Editor screen with its standalone drafting table.
 -}
 view : Model -> Html Msg
 view model =
+    viewInternal Nothing model
+
+
+{-| Render the 3D Element Editor embedded directly inside the live 3D city world
+supplied by `backdropEntities` (drawn before the edited bricks, while keeping
+the 8x8 lot curb and 32-plate boundary cage as foreground guides).
+-}
+viewWithBackdrop : (Camera -> Float -> List WebGL.Entity) -> Model -> Html Msg
+viewWithBackdrop backdropEntities model =
+    viewInternal (Just backdropEntities) model
+
+
+viewInternal : Maybe (Camera -> Float -> List WebGL.Entity) -> Model -> Html Msg
+viewInternal maybeBackdrop model =
     let
         measured =
             model.measuredBounds
 
         hasViolations =
             model.hasBoundsViolation
+
+        hasBackdrop =
+            maybeBackdrop /= Nothing
     in
     div
-        [ Attr.class "hud-scope fixed inset-0 overflow-hidden bg-slate-950 text-slate-50 font-sans select-none"
+        [ Attr.class
+            ("hud-scope absolute inset-0 overflow-hidden text-slate-50 font-sans select-none "
+                ++ (if hasBackdrop then
+                        "bg-sky-900"
+
+                    else
+                        "bg-slate-950"
+                   )
+            )
         , Attr.attribute "data-testid" "lot-builder-page"
         ]
         [ div
@@ -1392,17 +1468,33 @@ view model =
             , Html.Events.on "pointerdown" (Decode.succeed CanvasTapped)
             ]
             [ Html.map StudioMsg
-                (Core.viewWithExtra
+                (Core.viewWithBackdrop
                     { width = model.width
                     , height = canvasHeight model
+                    , backgroundEntities =
+                        case maybeBackdrop of
+                            Just fn ->
+                                fn
+
+                            Nothing ->
+                                \_ _ -> []
                     , extraEntities =
-                        \camera aspect ->
-                            LotGuide.entities
-                                { heightPlates = measured.heightPlates
-                                , hasViolations = hasViolations
-                                }
-                                camera
-                                aspect
+                        \cam aspect ->
+                            if hasBackdrop then
+                                LotGuide.inWorldEntities
+                                    { heightPlates = measured.heightPlates
+                                    , hasViolations = hasViolations
+                                    }
+                                    cam
+                                    aspect
+
+                            else
+                                LotGuide.entities
+                                    { heightPlates = measured.heightPlates
+                                    , hasViolations = hasViolations
+                                    }
+                                    cam
+                                    aspect
                     }
                     model.studio
                 )

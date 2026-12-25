@@ -166,6 +166,7 @@ dummyCityActions =
     , onSetSimSpeed = \_ -> ()
     , onCycleSimOverlay = ()
     , onTakeSimLoan = ()
+    , onToggleSimMenu = ()
     }
 
 
@@ -266,6 +267,7 @@ cityViewHtmlOf xbox showTemplates tmplCursor modal mCursor =
         , templateCursor = tmplCursor
         , modalCursor = mCursor
         , simOverlay = NoOverlay
+        , simMenuOpen = False
         , actions = dummyCityActions
         }
 

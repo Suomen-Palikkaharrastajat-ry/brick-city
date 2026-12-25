@@ -133,6 +133,7 @@ mockActions =
     , onSetSimSpeed = \_ -> NoOp
     , onCycleSimOverlay = NoOp
     , onTakeSimLoan = NoOp
+    , onToggleSimMenu = NoOp
     }
 
 
@@ -162,6 +163,7 @@ mockCityViewData :
     , templateCursor : Int
     , modalCursor : Int
     , simOverlay : SimOverlay
+    , simMenuOpen : Bool
     , actions : CityView.Actions TestMsg
     }
 mockCityViewData =
@@ -201,6 +203,7 @@ mockCityViewData =
     , templateCursor = 0
     , modalCursor = 0
     , simOverlay = NoOverlay
+    , simMenuOpen = False
     , actions = mockActions
     }
 
@@ -242,6 +245,7 @@ offlineCityViewData :
     , templateCursor : Int
     , modalCursor : Int
     , simOverlay : SimOverlay
+    , simMenuOpen : Bool
     , actions : CityView.Actions TestMsg
     }
 offlineCityViewData =
@@ -782,7 +786,7 @@ suite =
                             ]
             ]
         , describe "Sim mode HUD, history chart, bankruptcy modal, and disabled Save"
-            [ test "Sim HUD renders budget, date, demand, overlay toggle, and history button" <|
+            [ test "Sim stats bar shows budget and hamburger toggle, hiding dropdown when closed" <|
                 \_ ->
                     let
                         baseCity =
@@ -791,15 +795,47 @@ suite =
                         simCity =
                             { baseCity | mode = Sim Sim.newState }
                     in
-                    CityView.viewCity { mockCityViewData | city = simCity }
+                    CityView.viewCity { mockCityViewData | city = simCity, simMenuOpen = False }
+                        |> Query.fromHtml
+                        |> Expect.all
+                            [ Query.find [ Selector.attribute (Attr.attribute "data-testid" "city-stats-bar") ]
+                                >> Expect.all
+                                    [ Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-funds") ]
+                                    , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-menu-toggle") ]
+                                    ]
+                            , Query.hasNot [ Selector.attribute (Attr.attribute "data-testid" "sim-hud") ]
+                            ]
+            , test "Sim dropdown renders net income, date, demand, speed buttons, overlay toggle, and history button when open" <|
+                \_ ->
+                    let
+                        baseCity =
+                            mockCityViewData.city
+
+                        simCity =
+                            { baseCity | mode = Sim Sim.newState }
+                    in
+                    CityView.viewCity { mockCityViewData | city = simCity, simMenuOpen = True }
                         |> Query.fromHtml
                         |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "sim-hud") ]
                         |> Expect.all
-                            [ Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-funds") ]
+                            [ Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-net") ]
                             , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-date") ]
                             , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-demand") ]
+                            , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-speed-paused") ]
+                            , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-speed-normal") ]
+                            , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-speed-fast") ]
+                            , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-speed-fastest") ]
                             , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-overlay-toggle") ]
                             , Query.has [ Selector.attribute (Attr.attribute "data-testid" "sim-history-button") ]
+                            ]
+            , test "Sandbox stats bar has no Sim funds or hamburger toggle" <|
+                \_ ->
+                    CityView.viewCity mockCityViewData
+                        |> Query.fromHtml
+                        |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "city-stats-bar") ]
+                        |> Expect.all
+                            [ Query.hasNot [ Selector.attribute (Attr.attribute "data-testid" "sim-funds") ]
+                            , Query.hasNot [ Selector.attribute (Attr.attribute "data-testid" "sim-menu-toggle") ]
                             ]
             , test "Sim history modal renders SVG polyline charts" <|
                 \_ ->

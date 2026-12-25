@@ -15,6 +15,7 @@ import I18n exposing (Language(..))
 import Json.Encode as Encode
 import Main exposing (Flags, Model, Msg(..))
 import Pages.Build as Build
+import Pages.CityView as CityView
 import Test exposing (Test, describe, test)
 
 
@@ -590,6 +591,24 @@ suite =
                         , \_ -> Expect.equal (Just (Sim.config.startingFunds - houseCost)) (fundsOf afterAffordable)
                         , \_ -> Expect.equal False (Dict.member ( 0, 0 ) afterUnaffordable.city.lots)
                         , \_ -> Expect.equal (Just 10) (fundsOf afterUnaffordable)
+                        ]
+                        ()
+            , test "ToggleSimMenu toggles dropdown, modal closes it, and clock keeps ticking while open" <|
+                \_ ->
+                    let
+                        opened =
+                            newSimCity |> run [ ToggleSimMenu ]
+
+                        tickedWhileOpen =
+                            opened |> run (frames 4.5)
+
+                        afterModal =
+                            opened |> run [ ToggleModal CityView.SimHistoryModal ]
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal True opened.simMenuOpen
+                        , \_ -> Expect.equal (Just 1) (Sim.simState tickedWhileOpen.city |> Maybe.map .month)
+                        , \_ -> Expect.equal False afterModal.simMenuOpen
                         ]
                         ()
             ]

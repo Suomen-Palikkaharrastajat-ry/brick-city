@@ -6,14 +6,18 @@ grid math, starter template validity, and editor catalog connectivity.
 
 import City.Bounds as Bounds
 import City.Editor as Editor
+import City.Mesh as Mesh
+import City.Render as Render
 import City.Templates as Templates
-import City.Types exposing (BoundsIssue(..), LotCoord)
+import City.Types exposing (BoundsIssue(..), LotCoord, SimOverlay(..))
 import Dict
 import Expect
+import Game.Quality exposing (QualityTier(..))
 import LDraw.Connectivity as Connectivity
 import LDraw.Document as Document
 import Math.Matrix4 as Mat4
 import Math.Vector3 as Vec3 exposing (vec3)
+import Render.Camera as Camera
 import Set
 import Test exposing (Test, describe, test)
 
@@ -230,5 +234,105 @@ suite =
                         , \_ -> checkDrop nearEdgeDoc (Set.singleton edgeId) "3001.dat"
                         ]
                         ()
+            ]
+        , describe "In-world lot builder camera alignment and exclusion"
+            [ test "worldCameraForLot matches lotModelMatrix transform for all 4 rotations" <|
+                \_ ->
+                    let
+                        city =
+                            Templates.blankCity "Test" 4 4
+
+                        coord =
+                            LotCoord 1 2
+
+                        center =
+                            Bounds.lotWorldCenter city.cols city.rows coord
+
+                        baseCam =
+                            Camera.init
+
+                        localCam =
+                            { baseCam
+                                | azimuth = 0.62
+                                , elevation = 0.48
+                                , distance = 280.0
+                                , target = vec3 15.0 24.0 -10.0
+                            }
+
+                        checkRot rot =
+                            let
+                                m =
+                                    Render.lotModelMatrix center.x center.z rot
+
+                                worldCam =
+                                    Render.worldCameraForLot city coord rot localCam
+
+                                expectedEye =
+                                    Mat4.transform m (Camera.position localCam)
+
+                                expectedTarget =
+                                    Mat4.transform m (Camera.lookTarget localCam)
+                            in
+                            Expect.all
+                                [ \_ -> Expect.within (Expect.Absolute 1.0e-4) 0 (Vec3.distance expectedEye (Camera.position worldCam))
+                                , \_ -> Expect.within (Expect.Absolute 1.0e-4) 0 (Vec3.distance expectedTarget (Camera.lookTarget worldCam))
+                                ]
+                                ()
+                    in
+                    Expect.all
+                        [ \_ -> checkRot 0
+                        , \_ -> checkRot 1
+                        , \_ -> checkRot 2
+                        , \_ -> checkRot 3
+                        ]
+                        ()
+            , test "buildCityEntities with excludeLot omits the edited lot" <|
+                \_ ->
+                    let
+                        city =
+                            Templates.blankCity "Test" 2 2
+
+                        cam =
+                            Render.resetCameraForCity city 600
+
+                        allEntities =
+                            Render.buildCityEntities
+                                { city = city
+                                , meshes = Mesh.empty
+                                , camera = cam
+                                , selectedLot = Just (LotCoord 0 0)
+                                , hoveredLot = Nothing
+                                , excludeLot = Nothing
+                                , peers = []
+                                , mySlot = 0
+                                , warnLots = []
+                                , overlay = NoOverlay
+                                , time = 0
+                                , width = 800
+                                , height = 600
+                                , quality = High
+                                , renderScale = 1.0
+                                }
+
+                        excludedEntities =
+                            Render.buildCityEntities
+                                { city = city
+                                , meshes = Mesh.empty
+                                , camera = cam
+                                , selectedLot = Just (LotCoord 0 0)
+                                , hoveredLot = Nothing
+                                , excludeLot = Just (LotCoord 0 0)
+                                , peers = []
+                                , mySlot = 0
+                                , warnLots = []
+                                , overlay = NoOverlay
+                                , time = 0
+                                , width = 800
+                                , height = 600
+                                , quality = High
+                                , renderScale = 1.0
+                                }
+                    in
+                    Expect.lessThan (List.length allEntities) (List.length excludedEntities)
             ]
         ]

@@ -113,6 +113,7 @@ type alias Actions msg =
     , onSetSimSpeed : SimSpeed -> msg
     , onCycleSimOverlay : msg
     , onTakeSimLoan : msg
+    , onToggleSimMenu : msg
     }
 
 
@@ -144,6 +145,7 @@ viewCity :
     , templateCursor : Int
     , modalCursor : Int
     , simOverlay : SimOverlay
+    , simMenuOpen : Bool
     , actions : Actions msg
     }
     -> Html msg
@@ -158,9 +160,6 @@ viewCity cfg =
 
             else
                 OrbitMode
-
-        isSimCity =
-            Sim.isSim cfg.city
 
         isGuest =
             cfg.room.role == RoomGuest
@@ -192,15 +191,9 @@ viewCity cfg =
             , onDoubleClick = cfg.actions.onDoubleClick
             , onWheel = cfg.actions.onWheel
             }
-        , topHud cfg.city.cityName cfg.room cfg.stats cfg.audioMuted cfg.language cfg.xboxConnected cfg.actions
-        , case cfg.city.mode of
-            Sim state ->
-                simHud cfg.language state isGuest cfg.simOverlay cfg.actions
-
-            Sandbox ->
-                text ""
-        , walkBanner cfg.language (cfg.camera.navigation == Walk) cfg.xboxConnected isSimCity
-        , toastView cfg.toast isSimCity
+        , topHud cfg.city.cityName cfg.city.mode isGuest cfg.simOverlay cfg.simMenuOpen cfg.room cfg.stats cfg.audioMuted cfg.language cfg.xboxConnected cfg.actions
+        , Lazy.lazy3 walkBanner cfg.language (cfg.camera.navigation == Walk) cfg.xboxConnected
+        , Lazy.lazy toastView cfg.toast
         , case cfg.selectedLot of
             Just coord ->
                 lotInspectorCard cfg.city coord (cfg.clipboard /= Nothing) cfg.showLotTemplates cfg.room cfg.language cfg.xboxConnected cfg.templateCursor cfg.actions
@@ -261,6 +254,10 @@ cursorOutlineAttrs active =
 
 topHud :
     String
+    -> GameMode
+    -> Bool
+    -> SimOverlay
+    -> Bool
     -> CityRoom
     -> CityStats
     -> Bool
@@ -268,7 +265,7 @@ topHud :
     -> Bool
     -> Actions msg
     -> Html msg
-topHud cityName room stats audioMuted lang xboxConnected actions =
+topHud cityName mode isGuest simOverlay simMenuOpen room stats audioMuted lang xboxConnected actions =
     let
         isCollab =
             room.role /= LocalSolo
@@ -322,7 +319,15 @@ topHud cityName room stats audioMuted lang xboxConnected actions =
                     "w-2 h-2 rounded-full bg-rose-400 shrink-0"
     in
     div
-        [ Attr.class "absolute top-0 left-0 right-0 z-20 flex flex-wrap items-center justify-between gap-2 p-2.5 sm:p-3 pointer-events-none"
+        [ Attr.class
+            ("absolute top-0 left-0 right-0 flex flex-wrap items-center justify-between gap-2 p-2.5 sm:p-3 pointer-events-none "
+                ++ (if simMenuOpen then
+                        "z-30"
+
+                    else
+                        "z-20"
+                   )
+            )
         , Attr.attribute "data-testid" "city-top-hud"
         ]
         [ div [ Attr.class "pointer-events-auto order-1 inline-flex items-center gap-2 h-10 px-2.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-lg min-w-0" ]
@@ -349,7 +354,7 @@ topHud cityName room stats audioMuted lang xboxConnected actions =
             , span [ Attr.class "text-slate-400 hidden sm:inline shrink-0" ]
                 [ FeatherIcons.edit |> FeatherIcons.withSize 12 |> FeatherIcons.toHtml [] ]
             ]
-        , statsPill lang stats
+        , statsPill lang mode isGuest simOverlay simMenuOpen stats actions
         , div [ Attr.class "pointer-events-auto order-2 lg:order-3 flex items-center gap-1.5" ]
             [ button
                 [ Attr.type_ "button"
@@ -438,12 +443,12 @@ topHud cityName room stats audioMuted lang xboxConnected actions =
         ]
 
 
-statsPill : Language -> City.Types.CityStats -> Html msg
-statsPill lang stats =
+statsPill : Language -> GameMode -> Bool -> SimOverlay -> Bool -> City.Types.CityStats -> Actions msg -> Html msg
+statsPill lang mode isGuest simOverlay simMenuOpen stats actions =
     let
-        statItem icon colorHex label value testId =
+        statItem extraClass icon colorHex label value testId =
             div
-                [ Attr.class "inline-flex items-center gap-1.5"
+                [ Attr.class ("items-center gap-1.5 " ++ extraClass)
                 , Attr.title (label ++ ": " ++ value)
                 , Attr.attribute "aria-label" (label ++ ": " ++ value)
                 , Attr.attribute "data-testid" testId
@@ -454,31 +459,134 @@ statsPill lang stats =
                 , span [ Attr.class "font-mono font-bold tabular-nums text-white" ] [ text value ]
                 ]
 
-        divider =
-            span [ Attr.class "w-px h-3.5 bg-white/15 shrink-0" ] []
+        divider extraClass =
+            span [ Attr.class ("w-px h-3.5 bg-white/15 shrink-0 " ++ extraClass) ] []
+
+        isSimMode =
+            case mode of
+                Sim _ ->
+                    True
+
+                Sandbox ->
+                    False
+
+        secondaryClass =
+            if isSimMode then
+                "hidden sm:inline-flex"
+
+            else
+                "inline-flex"
+
+        secondaryDividerClass =
+            if isSimMode then
+                "hidden sm:block"
+
+            else
+                "block"
     in
     div
         [ Attr.class "pointer-events-auto order-3 lg:order-2 w-full lg:w-auto sm:short:order-2 sm:short:w-auto flex justify-center lg:justify-start"
         ]
-        [ div
-            [ Attr.class "inline-flex items-center gap-2.5 sm:gap-3 h-9 sm:h-10 px-3.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-lg text-xs"
-            , Attr.attribute "data-testid" "city-stats-bar"
-            ]
-            [ statItem FeatherIcons.users Brand.rainbowBrightLightBlue (T.statPopulation lang) (String.fromInt stats.population) "stat-population"
-            , divider
-            , statItem FeatherIcons.home Brand.legoYellow (T.statBuildings lang) (String.fromInt stats.buildings) "stat-buildings"
-            , divider
-            , statItem FeatherIcons.sun Brand.rainbowMediumGreen (T.statGreen lang) (String.fromInt stats.parks ++ "%") "stat-green"
-            , divider
-            , statItem FeatherIcons.award Brand.rainbowLightOrange (T.statScore lang) (String.fromInt stats.score) "stat-score"
+        [ div [ Attr.class "relative inline-flex flex-col items-center" ]
+            [ div
+                [ Attr.class "inline-flex items-center gap-2 sm:gap-3 h-9 sm:h-10 pl-3.5 pr-1.5 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-lg text-xs"
+                , Attr.attribute "data-testid" "city-stats-bar"
+                ]
+                ([ statItem "inline-flex" FeatherIcons.users Brand.rainbowBrightLightBlue (T.statPopulation lang) (String.fromInt stats.population) "stat-population"
+                 , divider secondaryDividerClass
+                 , statItem secondaryClass FeatherIcons.home Brand.legoYellow (T.statBuildings lang) (String.fromInt stats.buildings) "stat-buildings"
+                 , divider ""
+                 , statItem "inline-flex" FeatherIcons.sun Brand.rainbowMediumGreen (T.statGreen lang) (String.fromInt stats.parks ++ "%") "stat-green"
+                 , divider secondaryDividerClass
+                 , statItem secondaryClass FeatherIcons.award Brand.rainbowLightOrange (T.statScore lang) (String.fromInt stats.score) "stat-score"
+                 ]
+                    ++ (case mode of
+                            Sim state ->
+                                let
+                                    funds =
+                                        T.nupit lang state.funds
+
+                                    inDebt =
+                                        state.rules.bankruptcy && state.monthsInDebt > 0 && not state.bankrupt
+
+                                    toggleLabel =
+                                        T.simMenuToggleLabel lang simMenuOpen
+                                in
+                                [ divider ""
+                                , span
+                                    [ Attr.class
+                                        ("inline-flex items-center gap-1 font-mono font-bold tabular-nums "
+                                            ++ (if state.funds < 0 then
+                                                    "text-rose-300"
+
+                                                else
+                                                    "text-brand-yellow"
+                                               )
+                                        )
+                                    , Attr.title (T.simFundsLabel lang ++ ": " ++ funds)
+                                    , Attr.attribute "aria-label" (T.simFundsLabel lang ++ ": " ++ funds)
+                                    , Attr.attribute "data-testid" "sim-funds"
+                                    ]
+                                    [ FeatherIcons.disc |> FeatherIcons.withSize 13 |> FeatherIcons.toHtml []
+                                    , span [] [ text (String.fromInt state.funds) ]
+                                    , if state.speed == Paused then
+                                        span [ Attr.class "text-slate-300" ]
+                                            [ FeatherIcons.pause |> FeatherIcons.withSize 11 |> FeatherIcons.toHtml [] ]
+
+                                      else
+                                        text ""
+                                    , if inDebt then
+                                        span [ Attr.class "w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" ] []
+
+                                      else
+                                        text ""
+                                    ]
+                                , button
+                                    [ Attr.type_ "button"
+                                    , onClick actions.onToggleSimMenu
+                                    , Attr.title toggleLabel
+                                    , Attr.attribute "aria-label" toggleLabel
+                                    , Attr.attribute "aria-expanded" (boolAttr simMenuOpen)
+                                    , Attr.attribute "data-testid" "sim-menu-toggle"
+                                    , Attr.class
+                                        ("touch-target inline-flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-full cursor-pointer transition-colors shrink-0 "
+                                            ++ (if simMenuOpen then
+                                                    "bg-brand-yellow text-brand"
+
+                                                else
+                                                    "bg-white/10 text-slate-100 hover:bg-white/20"
+                                               )
+                                        )
+                                    ]
+                                    [ (if simMenuOpen then
+                                        FeatherIcons.x
+
+                                       else
+                                        FeatherIcons.menu
+                                      )
+                                        |> FeatherIcons.withSize 14
+                                        |> FeatherIcons.toHtml []
+                                    ]
+                                ]
+
+                            Sandbox ->
+                                [ span [ Attr.class "w-1.5" ] [] ]
+                       )
+                )
+            , case ( mode, simMenuOpen ) of
+                ( Sim state, True ) ->
+                    simMenuDropdown lang state isGuest simOverlay actions
+
+                _ ->
+                    text ""
             ]
         ]
 
 
-{-| Budget, date and clock speed of a Sim city, under the top bar.
+{-| Collapsible Sim controls dropdown anchored under the stats bar hamburger button.
 -}
-simHud : Language -> SimState -> Bool -> SimOverlay -> Actions msg -> Html msg
-simHud lang state isGuest simOverlay actions =
+simMenuDropdown : Language -> SimState -> Bool -> SimOverlay -> Actions msg -> Html msg
+simMenuDropdown lang state isGuest simOverlay actions =
     let
         clockDisabled =
             isGuest || (state.rules.bankruptcy && state.bankrupt)
@@ -504,7 +612,7 @@ simHud lang state isGuest simOverlay actions =
                 , Attr.attribute "aria-pressed" (boolAttr active)
                 , Attr.attribute "data-testid" ("sim-speed-" ++ Sim.speedToString speed)
                 , Attr.class
-                    ("touch-target inline-flex items-center justify-center min-w-7 sm:min-w-8 h-8 px-1 sm:px-1.5 rounded-full text-[11px] font-extrabold transition-colors disabled:opacity-40 disabled:cursor-not-allowed "
+                    ("touch-target inline-flex items-center justify-center min-w-8 h-8 px-1.5 rounded-full text-[11px] font-extrabold transition-colors disabled:opacity-40 disabled:cursor-not-allowed "
                         ++ (if active then
                                 "bg-brand-yellow text-brand cursor-pointer"
 
@@ -529,63 +637,58 @@ simHud lang state isGuest simOverlay actions =
 
         overlayActive =
             simOverlay /= NoOverlay
-
-        divider =
-            span [ Attr.class "hidden sm:block w-px h-3.5 bg-white/15 shrink-0" ] []
     in
     div
-        [ Attr.class "absolute top-[6.75rem] lg:top-16 sm:short:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-auto"
+        [ Attr.class "absolute top-full mt-2 left-1/2 -translate-x-1/2 w-[min(22rem,calc(100vw-1.5rem))] p-3 rounded-2xl bg-slate-900/95 backdrop-blur-xl border border-brand-yellow/40 shadow-2xl flex flex-col gap-2.5 text-xs"
         , Attr.attribute "data-testid" "sim-hud"
         ]
-        [ div [ Attr.class "inline-flex items-center gap-1.5 sm:gap-2 h-10 pl-2.5 sm:pl-3.5 pr-1 rounded-full bg-slate-900/85 backdrop-blur-md border border-brand-yellow/40 shadow-lg text-xs whitespace-nowrap" ]
-            [ span
-                [ Attr.class
-                    ("inline-flex items-center gap-1.5 font-mono font-bold tabular-nums "
-                        ++ (if state.funds < 0 then
-                                "text-rose-300"
+        [ div [ Attr.class "flex items-center justify-between gap-2 flex-wrap" ]
+            [ div [ Attr.class "inline-flex items-center gap-1.5" ]
+                [ span
+                    [ Attr.class
+                        ("inline-flex items-center gap-1 font-mono font-bold tabular-nums "
+                            ++ (if state.funds < 0 then
+                                    "text-rose-300"
 
-                            else
-                                "text-brand-yellow"
-                           )
-                    )
-                , Attr.title (T.simFundsLabel lang ++ ": " ++ funds)
-                , Attr.attribute "aria-label" (T.simFundsLabel lang ++ ": " ++ funds)
-                , Attr.attribute "data-testid" "sim-funds"
-                ]
-                [ iconOf FeatherIcons.disc
-                , span [ Attr.class "sm:hidden" ] [ text (String.fromInt state.funds) ]
-                , span [ Attr.class "hidden sm:inline" ] [ text funds ]
-                ]
-            , netBadge lang state
-            , if state.rules.bankruptcy && state.monthsInDebt > 0 && not state.bankrupt then
-                span
-                    [ Attr.class "px-1.5 py-0.5 rounded-full bg-rose-500/25 border border-rose-400/50 text-[10px] font-mono font-bold text-rose-200"
-                    , Attr.attribute "data-testid" "sim-debt-warning"
+                                else
+                                    "text-brand-yellow"
+                               )
+                        )
                     ]
-                    [ text (T.simDebtLabel lang state.monthsInDebt Sim.config.bankruptcyMonths) ]
+                    [ iconOf FeatherIcons.disc
+                    , text funds
+                    ]
+                , netBadge lang state
+                , if state.rules.bankruptcy && state.monthsInDebt > 0 && not state.bankrupt then
+                    span
+                        [ Attr.class "px-1.5 py-0.5 rounded-full bg-rose-500/25 border border-rose-400/50 text-[10px] font-mono font-bold text-rose-200"
+                        , Attr.attribute "data-testid" "sim-debt-warning"
+                        ]
+                        [ text (T.simDebtLabel lang state.monthsInDebt Sim.config.bankruptcyMonths) ]
 
-              else
-                text ""
-            , divider
-            , demandMeters lang state.demand
-            , divider
+                  else
+                    text ""
+                ]
             , span
-                [ Attr.class "inline-flex items-center gap-1.5 text-slate-200 font-semibold"
+                [ Attr.class "inline-flex items-center gap-1 text-slate-200 font-semibold"
                 , Attr.title date
                 , Attr.attribute "data-testid" "sim-date"
                 ]
                 [ iconOf FeatherIcons.calendar
-                , span [ Attr.class "hidden sm:inline" ] [ text date ]
-                , span [ Attr.class "sm:hidden font-mono" ] [ text (T.simDateShort (Sim.monthOfYear state) (Sim.year state)) ]
+                , text date
                 ]
-            , divider
-            , div [ Attr.class "inline-flex items-center gap-0.5", Attr.attribute "role" "group", Attr.attribute "aria-label" (T.tr lang "Game speed" "Pelinopeus") ]
+            ]
+        , div [ Attr.class "flex items-center justify-between gap-2" ]
+            [ demandMeters lang state.demand
+            , div [ Attr.class "inline-flex items-center gap-0.5 p-0.5 rounded-full bg-slate-950/70 border border-white/10", Attr.attribute "role" "group", Attr.attribute "aria-label" (T.tr lang "Game speed" "Pelinopeus") ]
                 [ speedButton Paused (iconOf FeatherIcons.pause)
                 , speedButton Normal (iconOf FeatherIcons.play)
                 , speedButton Fast (text "2×")
                 , speedButton Fastest (text "4×")
                 ]
-            , button
+            ]
+        , div [ Attr.class "grid grid-cols-2 gap-1.5 pt-2 border-t border-white/10" ]
+            [ button
                 [ Attr.type_ "button"
                 , onClick actions.onCycleSimOverlay
                 , Attr.title overlayTip
@@ -593,25 +696,29 @@ simHud lang state isGuest simOverlay actions =
                 , Attr.attribute "aria-pressed" (boolAttr overlayActive)
                 , Attr.attribute "data-testid" "sim-overlay-toggle"
                 , Attr.class
-                    ("touch-target inline-flex items-center justify-center w-8 h-8 rounded-full cursor-pointer transition-colors "
+                    ("touch-target inline-flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors "
                         ++ (if overlayActive then
-                                "bg-sky-500/30 text-sky-200"
+                                "bg-sky-500/25 border-sky-400/50 text-sky-200"
 
                             else
-                                "text-slate-300 hover:bg-white/10"
+                                "bg-white/5 border-white/10 text-slate-200 hover:bg-white/10"
                            )
                     )
                 ]
-                [ iconOf FeatherIcons.layers ]
+                [ iconOf FeatherIcons.layers
+                , span [ Attr.class "truncate" ] [ text overlayTip ]
+                ]
             , button
                 [ Attr.type_ "button"
                 , onClick (actions.onToggleModal SimHistoryModal)
                 , Attr.title (T.simHistoryHeading lang)
                 , Attr.attribute "aria-label" (T.simHistoryHeading lang)
                 , Attr.attribute "data-testid" "sim-history-button"
-                , Attr.class "touch-target inline-flex items-center justify-center w-8 h-8 rounded-full text-slate-300 hover:bg-white/10 cursor-pointer transition-colors"
+                , Attr.class "touch-target inline-flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-white/10 text-[11px] font-bold cursor-pointer transition-colors"
                 ]
-                [ iconOf FeatherIcons.barChart2 ]
+                [ iconOf FeatherIcons.barChart2
+                , span [ Attr.class "truncate" ] [ text (T.simHistoryShortLabel lang) ]
+                ]
             ]
         ]
 
@@ -800,19 +907,11 @@ simLotDetails lang city coord el =
             text ""
 
 
-walkBanner : Language -> Bool -> Bool -> Bool -> Html msg
-walkBanner lang isWalk xboxConnected isSimCity =
+walkBanner : Language -> Bool -> Bool -> Html msg
+walkBanner lang isWalk xboxConnected =
     if isWalk then
         div
-            [ Attr.class
-                ("absolute left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-[0.4em] px-[1.3em] py-[0.4em] rounded-full bg-slate-900/85 backdrop-blur-md border border-brand-yellow/45 text-brand-yellow hud-notice-text font-bold shadow-lg pointer-events-none whitespace-nowrap max-w-[calc(100%-2rem)] truncate "
-                    ++ (if isSimCity then
-                            "top-[9.75rem] lg:top-[7.25rem]"
-
-                        else
-                            "top-24 lg:top-16"
-                       )
-                )
+            [ Attr.class "absolute top-24 lg:top-16 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-[0.4em] px-[1.3em] py-[0.4em] rounded-full bg-slate-900/85 backdrop-blur-md border border-brand-yellow/45 text-brand-yellow hud-notice-text font-bold shadow-lg pointer-events-none whitespace-nowrap max-w-[calc(100%-2rem)] truncate"
             ]
             (if xboxConnected then
                 [ XboxHints.badgeScaled BtnLS
@@ -829,22 +928,14 @@ walkBanner lang isWalk xboxConnected isSimCity =
         text ""
 
 
-toastView : Maybe String -> Bool -> Html msg
-toastView maybeToast isSimCity =
+toastView : Maybe String -> Html msg
+toastView maybeToast =
     case maybeToast of
         Just msg ->
             div
                 [ Attr.attribute "role" "status"
                 , Attr.attribute "data-testid" "city-toast"
-                , Attr.class
-                    ("absolute left-1/2 -translate-x-1/2 z-30 w-max max-w-[calc(100%-2rem)] px-[1.3em] py-[0.4em] rounded-full bg-slate-900/90 backdrop-blur-md border border-brand-yellow/60 text-brand-yellow text-center hud-notice-text font-bold shadow-xl pointer-events-none "
-                        ++ (if isSimCity then
-                                "top-[9.75rem] lg:top-[7.25rem]"
-
-                            else
-                                "top-24 lg:top-16"
-                           )
-                    )
+                , Attr.class "absolute top-24 lg:top-16 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100%-2rem)] px-[1.3em] py-[0.4em] rounded-full bg-slate-900/90 backdrop-blur-md border border-brand-yellow/60 text-brand-yellow text-center hud-notice-text font-bold shadow-xl pointer-events-none"
                 ]
                 [ text msg ]
 

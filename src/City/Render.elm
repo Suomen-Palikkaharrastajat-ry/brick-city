@@ -1,6 +1,9 @@
 module City.Render exposing
-    ( cityGroundEntity
+    ( buildCityEntities
+    , cityGroundEntity
+    , citySceneRadius
     , isTopDownCamera
+    , lotCameraFromWorld
     , lotDetailFor
     , lotHighlightEntity
     , lotModelMatrix
@@ -11,6 +14,7 @@ module City.Render exposing
     , rotateLotCenter
     , topDownCameraForCity
     , visibleLotCoords
+    , worldCameraForLot
     )
 
 {-| Full 3D interactive WebGL City Diorama renderer (`City.Render`):
@@ -762,12 +766,98 @@ pickLotAt camera width height mouseX mouseY city =
                                     Nothing
 
 
+{-| Bounding sphere radius (in LDU) covering the full city grid plinth so an
+embedded lot builder's camera keeps all surrounding lots inside its far clip
+plane.
+-}
+citySceneRadius : CityGrid -> Float
+citySceneRadius city =
+    let
+        spanX =
+            toFloat city.cols * Bounds.lotSizeLdu + 120.0
+
+        spanZ =
+            toFloat city.rows * Bounds.lotSizeLdu + 120.0
+    in
+    max 1200.0 (0.85 * sqrt (spanX * spanX + spanZ * spanZ))
+
+
+{-| Transform a lot-local `Studio.Core` camera (where the edited lot sits at the
+origin with rotation `0`) into city world coordinates matching `lotModelMatrix`.
+Because `lotModelMatrix` is a rigid Y-rotation plus XZ-translation, the view and
+projection matrices produce identical depth values for both passes.
+-}
+worldCameraForLot : CityGrid -> LotCoord -> Int -> Camera -> Camera
+worldCameraForLot city coord rotation localCam =
+    let
+        center =
+            Bounds.lotWorldCenter city.cols city.rows coord
+
+        rot =
+            modBy 4 rotation
+
+        modelMat =
+            lotModelMatrix center.x center.z rot
+
+        worldTarget =
+            Mat4.transform modelMat localCam.target
+
+        worldAzimuth =
+            localCam.azimuth - toFloat rot * (pi / 2.0)
+    in
+    { localCam
+        | target = worldTarget
+        , azimuth = worldAzimuth
+    }
+
+
+{-| Derive a lot-local entry camera for `Pages.Build` from the current city
+world camera: preserves the player's viewing azimuth and elevation relative to
+the lot's orientation while focusing neatly on the 8x8 lot at the origin.
+-}
+lotCameraFromWorld : CityGrid -> LotCoord -> Int -> Camera -> Camera
+lotCameraFromWorld city coord rotation worldCam =
+    let
+        rot =
+            modBy 4 rotation
+
+        localAzimuth =
+            worldCam.azimuth + toFloat rot * (pi / 2.0)
+
+        localElevation =
+            clamp 0.28 1.15 worldCam.elevation
+
+        localDistance =
+            clamp 220.0 420.0 worldCam.distance
+
+        radius =
+            citySceneRadius city
+    in
+    { worldCam
+        | target = vec3 0.0 32.0 0.0
+        , azimuth = localAzimuth
+        , elevation = localElevation
+        , distance = localDistance
+        , navigation = Orbit
+        , dragging = False
+        , lastMousePos = Nothing
+    }
+        |> Camera.setSceneRadius radius
+        |> Camera.setZoomRange 0.5 (max 2000.0 (radius * 2.5))
+
+
+{-| Build all 3D WebGL entities for the city diorama (sky dome, plinth, visible
+lots, overlays, and peer/selection highlights). Set `excludeLot` when rendering
+as an in-world backdrop behind an active lot builder so the edited lot is drawn
+only by `Studio.Core`.
+-}
 buildCityEntities :
     { city : CityGrid
     , meshes : MeshCache
     , camera : Camera
     , selectedLot : Maybe LotCoord
     , hoveredLot : Maybe LotCoord
+    , excludeLot : Maybe LotCoord
     , peers : List PeerPresence
     , mySlot : Int
     , warnLots : List LotCoord
@@ -833,6 +923,7 @@ buildCityEntities cfg =
                 , meshes = cfg.meshes
                 , selectedLot = cfg.selectedLot
                 , hoveredLot = cfg.hoveredLot
+                , excludeLot = cfg.excludeLot
                 , frustum = frustum
                 , viewMat = viewMat
                 , projMat = projMat
@@ -847,7 +938,7 @@ buildCityEntities cfg =
         hoverEntities =
             case cfg.hoveredLot of
                 Just coord ->
-                    if Just coord /= cfg.selectedLot then
+                    if Just coord /= cfg.selectedLot && Just coord /= cfg.excludeLot then
                         [ lotHighlightEntity cfg.city coord (vec4 1.0 1.0 1.0 0.55) 4.0 viewMat projMat ]
 
                     else
@@ -859,7 +950,11 @@ buildCityEntities cfg =
         selectionEntities =
             case cfg.selectedLot of
                 Just coord ->
-                    [ lotHighlightEntity cfg.city coord (vec4 0.98 0.78 0.04 0.95) 6.0 viewMat projMat ]
+                    if Just coord == cfg.excludeLot then
+                        []
+
+                    else
+                        [ lotHighlightEntity cfg.city coord (vec4 0.98 0.78 0.04 0.95) 6.0 viewMat projMat ]
 
                 Nothing ->
                     []
@@ -936,6 +1031,7 @@ renderCityCanvas cfg =
                 , camera = cfg.camera
                 , selectedLot = cfg.selectedLot
                 , hoveredLot = cfg.hoveredLot
+                , excludeLot = Nothing
                 , peers = cfg.peers
                 , mySlot = cfg.mySlot
                 , warnLots = cfg.warnLots
@@ -1034,6 +1130,7 @@ renderCityPreview cfg =
                 , camera = cfg.camera
                 , selectedLot = Nothing
                 , hoveredLot = Nothing
+                , excludeLot = Nothing
                 , peers = []
                 , mySlot = 0
                 , warnLots = []
@@ -1135,6 +1232,7 @@ collectLotPasses :
     , meshes : MeshCache
     , selectedLot : Maybe LotCoord
     , hoveredLot : Maybe LotCoord
+    , excludeLot : Maybe LotCoord
     , frustum : Frustum
     , viewMat : Mat4
     , projMat : Mat4
@@ -1270,44 +1368,49 @@ collectLotPasses ctx =
                 let
                     coord =
                         LotCoord r c
-
-                    center =
-                        Bounds.lotWorldCenter ctx.city.cols ctx.city.rows coord
-
-                    highlighted =
-                        isHighlightedCoord r c
-
-                    nextAcc =
-                        case Dict.get ( r, c ) ctx.city.lots of
-                            Just el ->
-                                case Mesh.getLotMesh el.contentHash ctx.meshes of
-                                    Just m ->
-                                        addLotMesh False center.x center.z el.rotation highlighted m acc
-
-                                    Nothing ->
-                                        if Instanced.sphereInFrustum ctx.frustum (vec3 center.x 4.0 center.z) 115.0 then
-                                            ( fallbackSlabEntity center.x center.z (vec4 0.35 0.45 0.58 0.9) ctx.viewMat ctx.projMat :: Tuple.first acc
-                                            , Tuple.second acc
-                                            )
-
-                                        else
-                                            acc
-
-                            Nothing ->
-                                case emptyMesh of
-                                    Just m ->
-                                        addLotMesh True center.x center.z 0 highlighted m acc
-
-                                    Nothing ->
-                                        if Instanced.sphereInFrustum ctx.frustum (vec3 center.x 4.0 center.z) 115.0 then
-                                            ( fallbackSlabEntity center.x center.z (vec4 0.14 0.47 0.25 1.0) ctx.viewMat ctx.projMat :: Tuple.first acc
-                                            , Tuple.second acc
-                                            )
-
-                                        else
-                                            acc
                 in
-                step r (c + 1) nextAcc
+                if Just coord == ctx.excludeLot then
+                    step r (c + 1) acc
+
+                else
+                    let
+                        center =
+                            Bounds.lotWorldCenter ctx.city.cols ctx.city.rows coord
+
+                        highlighted =
+                            isHighlightedCoord r c
+
+                        nextAcc =
+                            case Dict.get ( r, c ) ctx.city.lots of
+                                Just el ->
+                                    case Mesh.getLotMesh el.contentHash ctx.meshes of
+                                        Just m ->
+                                            addLotMesh False center.x center.z el.rotation highlighted m acc
+
+                                        Nothing ->
+                                            if Instanced.sphereInFrustum ctx.frustum (vec3 center.x 4.0 center.z) 115.0 then
+                                                ( fallbackSlabEntity center.x center.z (vec4 0.35 0.45 0.58 0.9) ctx.viewMat ctx.projMat :: Tuple.first acc
+                                                , Tuple.second acc
+                                                )
+
+                                            else
+                                                acc
+
+                                Nothing ->
+                                    case emptyMesh of
+                                        Just m ->
+                                            addLotMesh True center.x center.z 0 highlighted m acc
+
+                                        Nothing ->
+                                            if Instanced.sphereInFrustum ctx.frustum (vec3 center.x 4.0 center.z) 115.0 then
+                                                ( fallbackSlabEntity center.x center.z (vec4 0.14 0.47 0.25 1.0) ctx.viewMat ctx.projMat :: Tuple.first acc
+                                                , Tuple.second acc
+                                                )
+
+                                            else
+                                                acc
+                    in
+                    step r (c + 1) nextAcc
     in
     step 0 0 ( [], [] )
 

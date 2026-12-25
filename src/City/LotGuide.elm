@@ -1,4 +1,4 @@
-module City.LotGuide exposing (entities)
+module City.LotGuide exposing (entities, inWorldEntities)
 
 {-| 3D drafting-table surround, 8x8 stud footprint border, and max-height 32
 plates (`256` LDU) boundary cage rendered inside the Element Editor (`Pages.Build`).
@@ -110,6 +110,29 @@ boxTriangles x1 y1 z1 x2 y2 z2 col =
         ]
 
 
+buildCurbBorderTriangles : List ( Vertex, Vertex, Vertex )
+buildCurbBorderTriangles =
+    let
+        borderY =
+            0.3
+
+        c =
+            vec4 0.98 0.78 0.04 0.92
+
+        h =
+            Bounds.lotHalfLdu
+
+        t =
+            3.0
+    in
+    List.concat
+        [ horizQuad borderY (-h - t) (h + t) (-h - t) -h c
+        , horizQuad borderY (-h - t) (h + t) h (h + t) c
+        , horizQuad borderY (-h - t) -h -h h c
+        , horizQuad borderY h (h + t) -h h c
+        ]
+
+
 buildFloorMesh : Mesh Vertex
 buildFloorMesh =
     let
@@ -121,24 +144,6 @@ buildFloorMesh =
 
         outerLot =
             horizQuad (floorY + 0.05) -92 92 -92 92 (vec4 0.14 0.18 0.25 0.95)
-
-        curbBorder =
-            let
-                c =
-                    vec4 0.98 0.78 0.04 0.85
-
-                h =
-                    Bounds.lotHalfLdu
-
-                t =
-                    3.0
-            in
-            List.concat
-                [ horizQuad (floorY + 0.1) (-h - t) (h + t) (-h - t) -h c
-                , horizQuad (floorY + 0.1) (-h - t) (h + t) h (h + t) c
-                , horizQuad (floorY + 0.1) (-h - t) -h -h h c
-                , horizQuad (floorY + 0.1) h (h + t) -h h c
-                ]
 
         gridLines =
             let
@@ -156,7 +161,12 @@ buildFloorMesh =
                             ++ horizQuad (floorY + 0.03) -240 240 (p - 0.6) (p + 0.6) lineCol
                     )
     in
-    WebGL.triangles (table ++ outerLot ++ gridLines ++ curbBorder)
+    WebGL.triangles (table ++ outerLot ++ gridLines ++ buildCurbBorderTriangles)
+
+
+curbBorderMesh : Mesh Vertex
+curbBorderMesh =
+    WebGL.triangles buildCurbBorderTriangles
 
 
 buildCageMesh : Vec4 -> Mesh Vertex
@@ -230,10 +240,24 @@ dangerCageMesh =
 
 
 {-| Render the 8x8 drafting floor and 32-plate max height wireframe cage inside
-`Studio.Core.viewWithExtra`.
+`Studio.Core.viewWithExtra` (used when no live city backdrop is present).
 -}
 entities : { heightPlates : Int, hasViolations : Bool } -> Camera -> Float -> List Entity
 entities status camera aspect =
+    renderGuide floorMesh status camera aspect
+
+
+{-| Render only the yellow 8x8 lot border curb and 32-plate max height wireframe
+cage (omitting the opaque dark drafting table so the surrounding live 3D city
+shows right up to the lot edge).
+-}
+inWorldEntities : { heightPlates : Int, hasViolations : Bool } -> Camera -> Float -> List Entity
+inWorldEntities status camera aspect =
+    renderGuide curbBorderMesh status camera aspect
+
+
+renderGuide : Mesh Vertex -> { heightPlates : Int, hasViolations : Bool } -> Camera -> Float -> List Entity
+renderGuide baseMesh status camera aspect =
     let
         uniforms =
             { viewMatrix = Camera.viewMatrix camera
@@ -255,6 +279,6 @@ entities status camera aspect =
             else
                 normalCageMesh
     in
-    [ WebGL.entityWith settings vertexShader fragmentShader floorMesh uniforms
+    [ WebGL.entityWith settings vertexShader fragmentShader baseMesh uniforms
     , WebGL.entityWith settings vertexShader fragmentShader cage uniforms
     ]

@@ -130,9 +130,11 @@ module City.I18n exposing
     , simHistoryEmptyLabel
     , simHistoryHeading
     , simHistoryPopulationLabel
+    , simHistoryShortLabel
     , simHostControlsClockLabel
     , simLandValueLabel
     , simLotIncomeLabel
+    , simMenuToggleLabel
     , simMilestoneToast
     , simNetTooltip
     , simNextMilestoneLabel
@@ -1861,3 +1863,21 @@ simContinueBadge lang funds =
     tr lang
         ("City sim • " ++ nupit lang funds)
         ("Kaupunkipeli • " ++ nupit lang funds)
+
+
+{-| Accessible label and tooltip for the Sim controls hamburger toggle.
+-}
+simMenuToggleLabel : Language -> Bool -> String
+simMenuToggleLabel lang isOpen =
+    if isOpen then
+        tr lang "Close sim controls" "Sulje pelinhallinta"
+
+    else
+        tr lang "Sim controls" "Pelinhallinta"
+
+
+{-| Short label for the economy history button inside the Sim menu.
+-}
+simHistoryShortLabel : Language -> String
+simHistoryShortLabel lang =
+    tr lang "History" "Historia"

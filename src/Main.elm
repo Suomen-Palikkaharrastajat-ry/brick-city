@@ -40,7 +40,8 @@ import Game.Gamepad as Gamepad
 import Game.PartLoading as PartLoading
 import Game.Ports as GamePorts
 import Game.Quality as Quality exposing (QualityMode(..), QualityTier)
-import Html exposing (Html)
+import Html exposing (Html, div)
+import Html.Attributes as Attr
 import Http
 import I18n exposing (Language(..))
 import Json.Decode as Decode
@@ -49,6 +50,7 @@ import LDraw.Document as Document exposing (Document)
 import LDraw.Parser as Parser
 import LDraw.Resolve as Resolve exposing (PartCache, ResolverConfig)
 import LDraw.Writer as Writer
+import Math.Vector3 exposing (vec3)
 import Pages.Build as Build
 import Pages.CityView as CityView exposing (CityMenuModal(..))
 import Pages.MainMenu as MainMenu exposing (MenuFocus(..), PreviewSource(..), SavedCitySummary)
@@ -159,6 +161,7 @@ type alias Model =
     , menuSimMode : Bool
     , menuSimRules : SimRules
     , simOverlay : SimOverlay
+    , simMenuOpen : Bool
     , simCarry : Float
     }
 
@@ -188,6 +191,7 @@ type Msg
     | MenuSetSimRules SimRules
     | SetSimSpeed SimSpeed
     | CycleSimOverlay
+    | ToggleSimMenu
     | TakeSimLoan
     | ReturnToMainMenu
     | MenuHostRoom
@@ -466,6 +470,7 @@ init flags =
             , menuSimMode = False
             , menuSimRules = Sim.defaultRules
             , simOverlay = NoOverlay
+            , simMenuOpen = False
             , simCarry = 0
             }
 
@@ -1308,6 +1313,7 @@ updatePage msg model =
                         { model
                             | viewMode = MainMenuPage
                             , openModal = NoModal
+                            , simMenuOpen = False
                             , builder = Nothing
                             , menuPreviewSource = nextPreviewSrc
                         }
@@ -1410,6 +1416,13 @@ updatePage msg model =
                             NoOverlay
             in
             ( { model | simOverlay = nextOverlay }, sfxCmd "rotate" )
+
+        ToggleSimMenu ->
+            if Sim.isSim model.city then
+                ( { model | simMenuOpen = not model.simMenuOpen }, Cmd.none )
+
+            else
+                ( { model | simMenuOpen = False }, Cmd.none )
 
         TakeSimLoan ->
             case model.city.mode of
@@ -1560,6 +1573,7 @@ updatePage msg model =
                         , selectedLot = openingLot model (defaultLotSelection newCity)
                         , viewMode = CityPage
                         , openModal = NoModal
+                        , simMenuOpen = False
                         , room = resetRoom
                     }
 
@@ -1586,6 +1600,7 @@ updatePage msg model =
                     { model
                         | viewMode = MainMenuPage
                         , openModal = NoModal
+                        , simMenuOpen = False
                         , builder = Nothing
                         , menuPreviewSource = nextPreviewSrc
                     }
@@ -2044,7 +2059,17 @@ updatePage msg model =
                     else
                         nextModal
             in
-            ( { model | openModal = toggled }, Cmd.none )
+            ( { model
+                | openModal = toggled
+                , simMenuOpen =
+                    if toggled /= NoModal then
+                        False
+
+                    else
+                        model.simMenuOpen
+              }
+            , Cmd.none
+            )
 
         HostRoom ->
             let
@@ -2478,12 +2503,46 @@ updatePage msg model =
 
 applyBuildOutcome : Build.Model -> Cmd Build.Msg -> Build.Outcome -> Model -> ( Model, Cmd Msg )
 applyBuildOutcome nextBuild buildCmd outcome model =
+    let
+        handBackCamera : LotCoord -> Int -> Camera
+        handBackCamera coord rotation =
+            let
+                worldCam =
+                    Render.worldCameraForLot model.city coord rotation (Build.camera nextBuild)
+
+                center =
+                    Bounds.lotWorldCenter model.city.cols model.city.rows coord
+
+                baseCam =
+                    model.camera
+            in
+            { baseCam
+                | azimuth = worldCam.azimuth
+                , elevation = clamp 0.15 1.45 worldCam.elevation
+                , target = vec3 center.x 0.0 center.z
+                , navigation = Orbit
+                , dragging = False
+                , lastMousePos = Nothing
+            }
+    in
     case outcome of
         Build.Stay ->
             ( { model | builder = Just nextBuild }, Cmd.map BuildMsg buildCmd )
 
         Build.Cancelled ->
-            ( { model | viewMode = CityPage, builder = Nothing }, Cmd.none )
+            let
+                existingRot =
+                    Dict.get ( nextBuild.coord.row, nextBuild.coord.col ) model.city.lots
+                        |> Maybe.map .rotation
+                        |> Maybe.withDefault 0
+            in
+            ( { model
+                | viewMode = CityPage
+                , builder = Nothing
+                , camera = handBackCamera nextBuild.coord existingRot
+              }
+            , Cmd.none
+            )
 
         Build.Saved saved ->
             let
@@ -2492,6 +2551,11 @@ applyBuildOutcome nextBuild buildCmd outcome model =
 
                 ldrawStr =
                     Writer.writeDocument saved.document
+
+                existingRot =
+                    Dict.get ( saved.coord.row, saved.coord.col ) model.city.lots
+                        |> Maybe.map .rotation
+                        |> Maybe.withDefault 0
 
                 nextEl : LotElement
                 nextEl =
@@ -2510,7 +2574,7 @@ applyBuildOutcome nextBuild buildCmd outcome model =
                     , document = saved.document
                     , contentHash = hashLdrawText ldrawStr
                     , templateId = saved.templateId
-                    , rotation = 0
+                    , rotation = existingRot
                     , updatedAt = ts
                     , updatedBy = model.room.myName
                     , partCount = saved.partCount
@@ -2518,7 +2582,15 @@ applyBuildOutcome nextBuild buildCmd outcome model =
                     }
 
                 ( afterLot, lotCmd ) =
-                    applyLocalLotChange saved.coord (Just nextEl) { model | viewMode = CityPage, builder = Nothing, timestampCounter = ts } "save"
+                    applyLocalLotChange saved.coord
+                        (Just nextEl)
+                        { model
+                            | viewMode = CityPage
+                            , builder = Nothing
+                            , timestampCounter = ts
+                            , camera = handBackCamera saved.coord existingRot
+                        }
+                        "save"
 
                 carryCmd : Cmd Msg
                 carryCmd =
@@ -3068,6 +3140,11 @@ defaultLotSelection city =
 openEditorWithDocument : LotCoord -> String -> Document -> Model -> ( Model, Cmd Msg )
 openEditorWithDocument coord title doc model =
     let
+        existingRot =
+            Dict.get ( coord.row, coord.col ) model.city.lots
+                |> Maybe.map .rotation
+                |> Maybe.withDefault 0
+
         rezoningFee =
             if Maybe.map (.rules >> .rezoningFee) (Sim.simState model.city) == Just True then
                 Sim.config.rezoningFee
@@ -3076,7 +3153,7 @@ openEditorWithDocument coord title doc model =
                 0
 
         ( buildModel, buildCmd ) =
-            Build.init
+            Build.initWithPartCache model.partCache
                 { ldrawBase = model.ldrawBase
                 , ldrawFallbackBase = model.ldrawFallbackBase
                 , supportsPointerEvents = model.supportsPointerEvents
@@ -3096,6 +3173,8 @@ openEditorWithDocument coord title doc model =
         , builder =
             Just
                 (buildModel
+                    |> Build.setMinSceneRadius (Render.citySceneRadius model.city)
+                    |> Build.setCamera (Render.lotCameraFromWorld model.city coord existingRot model.camera)
                     |> Build.setXboxConnected (Gamepad.isConnected model.gamepad)
                     |> Build.setSimContext
                         { budget = simBudget model
@@ -3113,6 +3192,11 @@ openEditorForLot coord model =
     let
         existing =
             Dict.get ( coord.row, coord.col ) model.city.lots
+
+        existingRot =
+            existing
+                |> Maybe.map .rotation
+                |> Maybe.withDefault 0
 
         initial =
             case existing of
@@ -3138,7 +3222,7 @@ openEditorForLot coord model =
                 0
 
         ( buildModel, buildCmd ) =
-            Build.init
+            Build.initWithPartCache model.partCache
                 { ldrawBase = model.ldrawBase
                 , ldrawFallbackBase = model.ldrawFallbackBase
                 , supportsPointerEvents = model.supportsPointerEvents
@@ -3151,9 +3235,12 @@ openEditorForLot coord model =
     in
     ( { model
         | viewMode = LotEditorPage
+        , simMenuOpen = False
         , builder =
             Just
                 (buildModel
+                    |> Build.setMinSceneRadius (Render.citySceneRadius model.city)
+                    |> Build.setCamera (Render.lotCameraFromWorld model.city coord existingRot model.camera)
                     |> Build.setXboxConnected (Gamepad.isConnected model.gamepad)
                     |> Build.setSimContext
                         { budget = simBudget model
@@ -3371,7 +3458,44 @@ view model =
                 }
 
         ( LotEditorPage, Just build ) ->
-            Html.map BuildMsg (Build.view (Build.setXboxConnected (Gamepad.isConnected model.gamepad) build))
+            let
+                lotRotation =
+                    Dict.get ( build.coord.row, build.coord.col ) model.city.lots
+                        |> Maybe.map .rotation
+                        |> Maybe.withDefault 0
+
+                cityBackdrop builderCam aspect =
+                    let
+                        w =
+                            max 1 build.width
+
+                        h =
+                            max 1 (round (toFloat w / max 0.1 aspect))
+                    in
+                    Render.buildCityEntities
+                        { city = model.city
+                        , meshes = model.meshes
+                        , camera = Render.worldCameraForLot model.city build.coord lotRotation builderCam
+                        , selectedLot = Nothing
+                        , hoveredLot = Nothing
+                        , excludeLot = Just build.coord
+                        , peers = model.room.peers
+                        , mySlot = model.room.mySlot
+                        , warnLots = []
+                        , overlay = model.simOverlay
+                        , time = model.time
+                        , width = w
+                        , height = h
+                        , quality = effectiveQuality model
+                        , renderScale = renderScaleOf model
+                        }
+            in
+            div [ Attr.class "fixed inset-0" ]
+                [ Html.map BuildMsg
+                    (Build.viewWithBackdrop cityBackdrop
+                        (Build.setXboxConnected (Gamepad.isConnected model.gamepad) build)
+                    )
+                ]
 
         _ ->
             CityView.viewCity
@@ -3400,6 +3524,7 @@ view model =
                 , templateCursor = model.templateCursor
                 , modalCursor = model.modalCursor
                 , simOverlay = model.simOverlay
+                , simMenuOpen = model.simMenuOpen
                 , actions =
                     { onOpenMainMenu = ReturnToMainMenu
                     , onCityNameChanged = CityNameChanged
@@ -3442,6 +3567,7 @@ view model =
                     , onSetSimSpeed = SetSimSpeed
                     , onCycleSimOverlay = CycleSimOverlay
                     , onTakeSimLoan = TakeSimLoan
+                    , onToggleSimMenu = ToggleSimMenu
                     }
                 }
 
