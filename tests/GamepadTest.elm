@@ -42,6 +42,7 @@ import Pages.CityView as CityView exposing (CityMenuModal(..))
 import Pages.MainMenu as MainMenu exposing (MainMenuActions, MainMenuViewData, MenuFocus(..), PreviewSource(..))
 import Render.Camera as Camera exposing (Navigation(..))
 import Studio.Core as Core
+import Studio.Snapshot as Snapshot
 import Studio.Step exposing (StepSize(..))
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
@@ -167,6 +168,8 @@ dummyCityActions =
     , onCycleSimOverlay = ()
     , onTakeSimLoan = ()
     , onToggleSimMenu = ()
+    , onOpenSnapshot = ()
+    , onSnapshotMsg = \_ -> ()
     }
 
 
@@ -268,6 +271,7 @@ cityViewHtmlOf xbox showTemplates tmplCursor modal mCursor =
         , modalCursor = mCursor
         , simOverlay = NoOverlay
         , simMenuOpen = False
+        , snapshot = Snapshot.init
         , actions = dummyCityActions
         }
 

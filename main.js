@@ -1,5 +1,6 @@
 import './main.css'
 import { initBricksRuntime } from './vendor/packages/brick-frame-viewport/runtime/initBricksRuntime.js'
+import { initSnapshots } from './vendor/packages/brick-frame-viewport/runtime/snapshot.js'
 import { initThumbnails } from './vendor/packages/brick-frame-viewport/runtime/thumbnail-pipeline.js'
 import { setupGamepad } from './vendor/packages/brick-frame-game/runtime/gamepad.js'
 import { createQrCameraScanner } from './vendor/packages/brick-frame-game/runtime/qr-camera-scanner.js'
@@ -280,6 +281,7 @@ ports?.leaveCityRoom?.subscribe(() => {
   } catch {}
 })
 
+initSnapshots(ports)
 initThumbnails(ports, ldrawBase)
 
 if (safeMode) {

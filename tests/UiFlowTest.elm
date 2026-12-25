@@ -32,6 +32,7 @@ import Render.Camera as Camera exposing (Camera, Navigation(..))
 import Set
 import Studio.Core as Core
 import Studio.Shortcuts exposing (TurnDirection(..))
+import Studio.Snapshot as Snapshot
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector as Selector
@@ -134,6 +135,8 @@ mockActions =
     , onCycleSimOverlay = NoOp
     , onTakeSimLoan = NoOp
     , onToggleSimMenu = NoOp
+    , onOpenSnapshot = NoOp
+    , onSnapshotMsg = \_ -> NoOp
     }
 
 
@@ -164,6 +167,7 @@ mockCityViewData :
     , modalCursor : Int
     , simOverlay : SimOverlay
     , simMenuOpen : Bool
+    , snapshot : Snapshot.Model
     , actions : CityView.Actions TestMsg
     }
 mockCityViewData =
@@ -204,6 +208,7 @@ mockCityViewData =
     , modalCursor = 0
     , simOverlay = NoOverlay
     , simMenuOpen = False
+    , snapshot = Snapshot.init
     , actions = mockActions
     }
 
@@ -246,6 +251,7 @@ offlineCityViewData :
     , modalCursor : Int
     , simOverlay : SimOverlay
     , simMenuOpen : Bool
+    , snapshot : Snapshot.Model
     , actions : CityView.Actions TestMsg
     }
 offlineCityViewData =

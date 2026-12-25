@@ -47,9 +47,12 @@ import Pages.MainMenu as MainMenu
 import QRCode
 import Render.Camera as Camera exposing (Camera, Navigation(..))
 import Set
+import Studio.Snapshot as Snapshot
 import Svg
 import Svg.Attributes as SvgAttr
+import UI.Button as Button
 import UI.CameraGlobe as CameraGlobe
+import UI.Icon as Icon
 
 
 {-| Optional open modal/panel in the City View overlay.
@@ -114,6 +117,8 @@ type alias Actions msg =
     , onCycleSimOverlay : msg
     , onTakeSimLoan : msg
     , onToggleSimMenu : msg
+    , onOpenSnapshot : msg
+    , onSnapshotMsg : Snapshot.Msg -> msg
     }
 
 
@@ -146,6 +151,7 @@ viewCity :
     , modalCursor : Int
     , simOverlay : SimOverlay
     , simMenuOpen : Bool
+    , snapshot : Snapshot.Model
     , actions : Actions msg
     }
     -> Html msg
@@ -163,6 +169,16 @@ viewCity cfg =
 
         isGuest =
             cfg.room.role == RoomGuest
+
+        cameraOpen =
+            Snapshot.isOpen cfg.snapshot
+
+        hideForCamera node =
+            if cameraOpen then
+                text ""
+
+            else
+                node
     in
     div
         [ Attr.class "hud-scope fixed inset-0 overflow-hidden bg-brand text-white font-sans select-none"
@@ -172,12 +188,37 @@ viewCity cfg =
             { city = cfg.city
             , meshes = cfg.meshes
             , camera = cfg.camera
-            , selectedLot = cfg.selectedLot
-            , hoveredLot = cfg.hoveredLot
-            , peers = cfg.room.peers
+            , selectedLot =
+                if cameraOpen then
+                    Nothing
+
+                else
+                    cfg.selectedLot
+            , hoveredLot =
+                if cameraOpen then
+                    Nothing
+
+                else
+                    cfg.hoveredLot
+            , peers =
+                if cameraOpen then
+                    []
+
+                else
+                    cfg.room.peers
             , mySlot = cfg.room.mySlot
-            , warnLots = noRoadLots cfg.city
-            , overlay = cfg.simOverlay
+            , warnLots =
+                if cameraOpen then
+                    []
+
+                else
+                    noRoadLots cfg.city
+            , overlay =
+                if cameraOpen then
+                    NoOverlay
+
+                else
+                    cfg.simOverlay
             , time = cfg.time
             , width = cfg.width
             , height = cfg.height
@@ -191,52 +232,60 @@ viewCity cfg =
             , onDoubleClick = cfg.actions.onDoubleClick
             , onWheel = cfg.actions.onWheel
             }
-        , topHud cfg.city.cityName cfg.city.mode isGuest cfg.simOverlay cfg.simMenuOpen cfg.room cfg.stats cfg.audioMuted cfg.language cfg.xboxConnected cfg.actions
-        , Lazy.lazy3 walkBanner cfg.language (cfg.camera.navigation == Walk) cfg.xboxConnected
-        , Lazy.lazy toastView cfg.toast
-        , case cfg.selectedLot of
-            Just coord ->
-                lotInspectorCard cfg.city coord (cfg.clipboard /= Nothing) cfg.showLotTemplates cfg.room cfg.language cfg.xboxConnected cfg.templateCursor cfg.actions
+        , hideForCamera (topHud cfg.city.cityName cfg.city.mode isGuest cfg.simOverlay cfg.simMenuOpen cfg.room cfg.stats cfg.audioMuted cfg.language cfg.xboxConnected cfg.actions)
+        , hideForCamera (Lazy.lazy3 walkBanner cfg.language (cfg.camera.navigation == Walk) cfg.xboxConnected)
+        , hideForCamera (Lazy.lazy toastView cfg.toast)
+        , hideForCamera
+            (case cfg.selectedLot of
+                Just coord ->
+                    lotInspectorCard cfg.city coord (cfg.clipboard /= Nothing) cfg.showLotTemplates cfg.room cfg.language cfg.xboxConnected cfg.templateCursor cfg.actions
 
-            Nothing ->
-                text ""
-        , bottomActionBar activeMode cfg.city cfg.selectedLot (cfg.clipboard /= Nothing) cfg.language cfg.xboxConnected cfg.actions
-        , Lazy.lazy2 cameraGlobeCorner cfg.camera cfg.actions
-        , case cfg.openModal of
-            NoModal ->
-                text ""
-
-            SimHistoryModal ->
-                case cfg.city.mode of
-                    Sim state ->
-                        simHistoryModal cfg.language cfg.city state cfg.xboxConnected cfg.actions
-
-                    Sandbox ->
-                        text ""
-
-            modalTab ->
-                cityMenuOverlay
-                    { city = cfg.city
-                    , stats = cfg.stats
-                    , room = cfg.room
-                    , roomCodeInput = cfg.roomCodeInput
-                    , language = cfg.language
-                    , baseUrl = cfg.baseUrl
-                    , xboxConnected = cfg.xboxConnected
-                    , modalCursor = cfg.modalCursor
-                    , actions = cfg.actions
-                    }
-                    modalTab
-        , case cfg.city.mode of
-            Sim state ->
-                if state.rules.bankruptcy && state.bankrupt then
-                    simBankruptcyModal cfg.language cfg.city state isGuest cfg.actions
-
-                else
+                Nothing ->
+                    text ""
+            )
+        , hideForCamera (bottomActionBar activeMode cfg.city cfg.selectedLot (cfg.clipboard /= Nothing) cfg.language cfg.xboxConnected cfg.actions)
+        , hideForCamera (Lazy.lazy3 cameraGlobeCorner cfg.language cfg.camera cfg.actions)
+        , hideForCamera
+            (case cfg.openModal of
+                NoModal ->
                     text ""
 
-            Sandbox ->
-                text ""
+                SimHistoryModal ->
+                    case cfg.city.mode of
+                        Sim state ->
+                            simHistoryModal cfg.language cfg.city state cfg.xboxConnected cfg.actions
+
+                        Sandbox ->
+                            text ""
+
+                modalTab ->
+                    cityMenuOverlay
+                        { city = cfg.city
+                        , stats = cfg.stats
+                        , room = cfg.room
+                        , roomCodeInput = cfg.roomCodeInput
+                        , language = cfg.language
+                        , baseUrl = cfg.baseUrl
+                        , xboxConnected = cfg.xboxConnected
+                        , modalCursor = cfg.modalCursor
+                        , actions = cfg.actions
+                        }
+                        modalTab
+            )
+        , hideForCamera
+            (case cfg.city.mode of
+                Sim state ->
+                    if state.rules.bankruptcy && state.bankrupt then
+                        simBankruptcyModal cfg.language cfg.city state isGuest cfg.actions
+
+                    else
+                        text ""
+
+                Sandbox ->
+                    text ""
+            )
+        , Html.map cfg.actions.onSnapshotMsg
+            (Snapshot.view cfg.language { width = cfg.width, height = cfg.height } cfg.snapshot)
         ]
 
 
@@ -1048,6 +1097,7 @@ bottomActionBar activeMode city selectedLot hasClipboard lang xboxConnected acti
                 )
             , span [ Attr.class "w-px h-5 bg-white/15 mx-0.5 shrink-0" ] []
             , barIconBtn (T.fitViewLabel lang) (Just BtnR3) FeatherIcons.maximize actions.onGlobeReset "camera-fit-button" True
+            , barIconBtn (I18n.cameraTakeSnapshot lang) Nothing FeatherIcons.camera actions.onOpenSnapshot "city-render-button" True
             , case selectedLot of
                 Just _ ->
                     -- The lot card carries these too; on a phone or tablet both at once
@@ -1340,8 +1390,8 @@ templateQuickButton xboxConnected focused lang price onStamp tmpl =
         ]
 
 
-cameraGlobeCorner : Camera -> Actions msg -> Html msg
-cameraGlobeCorner camera actions =
+cameraGlobeCorner : Language -> Camera -> Actions msg -> Html msg
+cameraGlobeCorner lang camera actions =
     div [ Attr.class "hidden md:tall:block absolute right-3 bottom-3 z-20" ]
         [ CameraGlobe.view
             { camera = camera
@@ -1351,7 +1401,17 @@ cameraGlobeCorner camera actions =
             , onZoom = actions.onGlobeZoom
             , onZoomDone = actions.onGlobeZoomDone
             , onReset = actions.onGlobeReset
-            , extras = []
+            , extras =
+                [ Button.icon
+                    { icon = Icon.feather "camera"
+                    , label = I18n.cameraTakeSnapshot lang
+                    , shortcut = Nothing
+                    , pressed = Nothing
+                    , enabled = True
+                    , showLabel = False
+                    }
+                    actions.onOpenSnapshot
+                ]
             }
         ]
 

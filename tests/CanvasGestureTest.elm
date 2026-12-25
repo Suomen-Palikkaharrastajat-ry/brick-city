@@ -17,6 +17,7 @@ import Expect
 import Main exposing (Flags, Model, Msg(..))
 import Math.Vector3 as Vec3
 import Test exposing (Test, describe, test)
+import UI.CameraGlobe as CameraGlobe
 
 
 baseFlags : Flags
@@ -135,4 +136,32 @@ suite =
                         run [ CanvasPointerDown 1 100 300 2 False, CanvasPointerCancel -1 ] initMain
                 in
                 Expect.notEqual dragging.camera.target (run [ CanvasPointerMove 1 180 340 ] dragging).camera.target
+        , test "GlobeZoom smoothly maps slider levels across the camera zoom range" <|
+            \_ ->
+                let
+                    atZero =
+                        run [ GlobeZoom 0.0 ] initMain
+
+                    atQuarter =
+                        run [ GlobeZoom 0.25 ] initMain
+
+                    atHalf =
+                        run [ GlobeZoom 0.5 ] initMain
+
+                    atThreeQuarter =
+                        run [ GlobeZoom 0.75 ] initMain
+
+                    atOne =
+                        run [ GlobeZoom 1.0 ] initMain
+                in
+                Expect.all
+                    [ \_ -> Expect.within (Expect.Absolute 1.0e-3) 0.0 (CameraGlobe.zoomLevel atZero.camera)
+                    , \_ -> Expect.within (Expect.Absolute 1.0e-3) 0.25 (CameraGlobe.zoomLevel atQuarter.camera)
+                    , \_ -> Expect.within (Expect.Absolute 1.0e-3) 0.5 (CameraGlobe.zoomLevel atHalf.camera)
+                    , \_ -> Expect.within (Expect.Absolute 1.0e-3) 0.75 (CameraGlobe.zoomLevel atThreeQuarter.camera)
+                    , \_ -> Expect.within (Expect.Absolute 1.0e-3) 1.0 (CameraGlobe.zoomLevel atOne.camera)
+                    , \_ -> Expect.greaterThan atHalf.camera.distance atQuarter.camera.distance
+                    , \_ -> Expect.greaterThan atThreeQuarter.camera.distance atHalf.camera.distance
+                    ]
+                    ()
         ]

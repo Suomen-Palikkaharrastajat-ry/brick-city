@@ -2,6 +2,7 @@ module City.Mesh exposing
     ( CachedPart
     , LotMesh
     , MeshCache
+    , appendDocumentSnapshotTriangles
     , backgroundDetailOptions
     , buildLotMeshWith
     , detailOptions
@@ -46,6 +47,7 @@ Performance architecture:
 import City.Types exposing (CityGrid)
 import Dict exposing (Dict)
 import Game.PartLoading as PartLoading exposing (PartProgress)
+import LDraw.ColorData exposing (Finish(..))
 import LDraw.Colors as Colors
 import LDraw.Document as Document exposing (Document, Placement)
 import LDraw.Geometry as Geometry
@@ -56,6 +58,8 @@ import Math.Vector3 as Vec3 exposing (Vec3, vec3)
 import Math.Vector4 exposing (Vec4)
 import Render.EdgeShader exposing (EdgeVertex)
 import Render.Mesh exposing (Vertex)
+import Render.Shader as Shader
+import Render.Snapshot as RenderSnapshot
 import Set exposing (Set)
 import WebGL
 
@@ -342,6 +346,119 @@ hasLotMesh key meshes =
 emptyLotMesh : MeshCache -> Maybe LotMesh
 emptyLotMesh meshes =
     Dict.get emptyLotKey meshes.lots
+
+
+{-| Prepend path-tracer triangles (14 floats per triangle, Y-up render space)
+for one 8x8 lot `Document` transformed by `lotMatrix` onto `acc`.
+
+Reuses pre-flattened part triangles from `MeshCache` with each placement's
+exact LDraw color finish (`Solid`, `Transparent`, `Chrome`, `Metal`, `Rubber`,
+`Pearl`) so trans-glass windows and metallic accents shade accurately in the
+offline path tracer. Falls back to `Geometry.flattenWithDetail` for documents
+with inline submodels, raw primitives, or uncached parts.
+
+-}
+appendDocumentSnapshotTriangles :
+    Mat4
+    -> Document
+    -> PartCache
+    -> MeshCache
+    -> List Float
+    -> List Float
+appendDocumentSnapshotTriangles lotMatrix doc rawCache meshes acc =
+    let
+        subfiles : List ( String, List LDrawLine )
+        subfiles =
+            Document.subfiles doc
+
+        placements : List Placement
+        placements =
+            Document.flattenedPlacements doc
+
+        canUseCachedParts : Bool
+        canUseCachedParts =
+            List.isEmpty subfiles
+                && not (docHasRawGeometry doc)
+                && List.all (\p -> Dict.member p.part meshes.parts) placements
+    in
+    if canUseCachedParts then
+        List.foldr
+            (\p out ->
+                case Dict.get p.part meshes.parts of
+                    Nothing ->
+                        out
+
+                    Just cached ->
+                        let
+                            worldMat : Mat4
+                            worldMat =
+                                Mat4.mul lotMatrix (Mat4.mul yUpFlip p.matrix)
+
+                            resolvedColor : Vec4
+                            resolvedColor =
+                                if p.color == 16 || p.color == -1 then
+                                    Colors.toVec4 (Colors.resolveColor 15 p.color)
+
+                                else
+                                    Colors.toVec4 (Colors.resolveColor 16 p.color)
+
+                            finish : Finish
+                            finish =
+                                if p.color == 16 || p.color == -1 then
+                                    Colors.finishOf 15
+
+                                else
+                                    Colors.finishOf p.color
+
+                            tris : List RenderSnapshot.Triangle
+                            tris =
+                                if determinant3 p.matrix < 0 then
+                                    List.map (\( a, b, c ) -> ( a, c, b )) cached.triangles
+
+                                else
+                                    cached.triangles
+                        in
+                        RenderSnapshot.appendPlacedTriangles
+                            { matrix = worldMat
+                            , instanceColor = resolvedColor
+                            , finish = finish
+                            , ghost = False
+                            }
+                            tris
+                            out
+            )
+            acc
+            placements
+
+    else
+        let
+            cache : PartCache
+            cache =
+                List.foldl (\( name, lines ) c -> Dict.insert name (Loaded lines) c)
+                    rawCache
+                    subfiles
+
+            toRef : Placement -> LDrawLine
+            toRef p =
+                SubFileRef { color = p.color, transform = p.matrix, file = p.part }
+
+            geom : Geometry.FlatGeometry
+            geom =
+                Geometry.flattenWithDetail
+                    { detailOptions | includeLines = False }
+                    (List.map toRef placements)
+                    cache
+                    16
+                    Mat4.identity
+        in
+        RenderSnapshot.appendPlacedTriangles
+            { matrix = lotMatrix
+            , instanceColor = Shader.noInstanceColor
+            , finish = Solid
+            , ghost = False
+            }
+            geom.triangles
+            acc
 
 
 {-| Build a `LotMesh` directly from a `Document` using explicit `DetailOptions`.

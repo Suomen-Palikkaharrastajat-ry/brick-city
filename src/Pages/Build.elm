@@ -70,6 +70,7 @@ import Game.Modal as Modal
 import Game.MoveMode as MoveMode
 import Game.Ports as GamePorts
 import Game.QrShare as SharedQr
+import Game.Snapshot as GameSnapshot
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, h3, input, p, span, text)
 import Html.Attributes as Attr
@@ -86,9 +87,12 @@ import Set exposing (Set)
 import Studio.Core as Core
 import Studio.Health as Health
 import Studio.Shortcuts as StudioShortcuts exposing (TurnDirection(..))
+import Studio.Snapshot as Snapshot
 import Studio.Step as Step exposing (StepSize(..))
 import Task
 import Time
+import UI.Button as Button
+import UI.Icon as Icon
 import UI.PartCard as PartCard
 import Viewport
 import WebGL
@@ -144,6 +148,7 @@ type alias Model =
     , yButton : YButtonState
     , drawerCursor : Int
     , gamepadRepeat : Maybe GamepadRepeat
+    , snapshot : Snapshot.Model
     }
 
 
@@ -205,6 +210,8 @@ type Msg
     | GlobeZoomDone
     | FileContentReceived String
     | FileLoadError String
+    | OpenSnapshot
+    | SnapshotMsg Snapshot.Msg
     | NoOp
 
 
@@ -324,6 +331,7 @@ initWithPartCache hostPartCache config coord initial =
             , yButton = BuilderPad.yIdle
             , drawerCursor = 0
             , gamepadRepeat = Nothing
+            , snapshot = Snapshot.init
             }
 
         ( sized, sizeCmd ) =
@@ -532,7 +540,7 @@ update msg model =
         next =
             keepMoveMode prepared nextRaw
     in
-    if tabDrawerHeight next next.activeTab /= tabDrawerHeight model model.activeTab then
+    if canvasHeight next /= canvasHeight model then
         let
             ( resized, resizeCmd ) =
                 runCoreUnchecked (Core.update (Core.ViewportMsg (Viewport.WindowResize next.width (canvasHeight next)))) next
@@ -554,50 +562,63 @@ updateModel msg model =
     in
     case msg of
         StudioMsg studioMsg ->
-            let
-                wasDragging =
-                    Core.isDragging model.studio
-
-                beforeDoc =
-                    Core.getDocument model.studio
-
-                beforeCacheCount =
-                    Dict.size model.studio.viewport.partCache
-
-                ( next, cmd, events ) =
-                    runCoreEvents (Core.update studioMsg) model
-
-                afterDoc =
-                    Core.getDocument next.studio
-
-                afterCacheCount =
-                    Dict.size next.studio.viewport.partCache
-
-                needsBoundsRefresh =
-                    afterDoc /= beforeDoc
-
-                needsTidyRefresh =
-                    not (Core.isDragging next.studio)
-                        && (needsBoundsRefresh || wasDragging || afterCacheCount /= beforeCacheCount)
-
-                refreshed =
-                    if needsTidyRefresh then
-                        withTidy next
-
-                    else if needsBoundsRefresh then
-                        withMeasuredBounds next
-
-                    else
-                        next
-            in
-            if List.any isDoubleClick events then
-                ( openMoveMode refreshed, cmd, Stay )
-
-            else if List.any isTap events then
-                ( refreshed, Cmd.batch [ cmd, Task.perform TapTimed Time.now ], Stay )
+            if Snapshot.isStudioCloseKey model.snapshot studioMsg then
+                let
+                    ( closedSnap, cancelCmd ) =
+                        Snapshot.close GameSnapshot.effects model.snapshot
+                in
+                ( { model | snapshot = closedSnap }, cancelCmd, Stay )
 
             else
-                ( refreshed, cmd, Stay )
+                case Snapshot.routeStudioMsg model.snapshot studioMsg model.studio of
+                    Just ( nextStudio, studioCmd ) ->
+                        ( { model | studio = nextStudio }, Cmd.map StudioMsg studioCmd, Stay )
+
+                    Nothing ->
+                        let
+                            wasDragging =
+                                Core.isDragging model.studio
+
+                            beforeDoc =
+                                Core.getDocument model.studio
+
+                            beforeCacheCount =
+                                Dict.size model.studio.viewport.partCache
+
+                            ( next, cmd, events ) =
+                                runCoreEvents (Core.update studioMsg) model
+
+                            afterDoc =
+                                Core.getDocument next.studio
+
+                            afterCacheCount =
+                                Dict.size next.studio.viewport.partCache
+
+                            needsBoundsRefresh =
+                                afterDoc /= beforeDoc
+
+                            needsTidyRefresh =
+                                not (Core.isDragging next.studio)
+                                    && (needsBoundsRefresh || wasDragging || afterCacheCount /= beforeCacheCount)
+
+                            refreshed =
+                                if needsTidyRefresh then
+                                    withTidy next
+
+                                else if needsBoundsRefresh then
+                                    withMeasuredBounds next
+
+                                else
+                                    next
+                        in
+                        if List.any isDoubleClick events then
+                            ( openMoveMode refreshed, cmd, Stay )
+
+                        else if List.any isTap events then
+                            ( refreshed, Cmd.batch [ cmd, Task.perform TapTimed Time.now ], Stay )
+
+                        else
+                            ( refreshed, cmd, Stay )
 
         PickColour code ->
             let
@@ -782,8 +803,12 @@ updateModel msg model =
                     ( { model | notice = Just (T.simOverBudgetNotice model.language missing) }, sfx "error", Stay )
 
                 ( Ok { heightPlates, partCount }, Nothing ) ->
-                    ( model
-                    , sfx "save"
+                    let
+                        ( closedSnap, cancelSnapCmd ) =
+                            Snapshot.close GameSnapshot.effects model.snapshot
+                    in
+                    ( { model | snapshot = closedSnap }
+                    , Cmd.batch [ sfx "save", cancelSnapCmd ]
                     , Saved
                         { coord = model.coord
                         , name =
@@ -807,7 +832,11 @@ updateModel msg model =
                     ( model, Cmd.none, Stay )
 
         Cancel ->
-            ( model, Cmd.none, Cancelled )
+            let
+                ( closedSnap, cancelSnapCmd ) =
+                    Snapshot.close GameSnapshot.effects model.snapshot
+            in
+            ( { model | snapshot = closedSnap }, cancelSnapCmd, Cancelled )
 
         ThumbnailLoaded thumb ->
             ( { model | thumbnails = Dict.insert (PartCard.thumbnailKey thumb.file thumb.color) thumb.url model.thumbnails }
@@ -1038,6 +1067,41 @@ updateModel msg model =
 
         FileLoadError err ->
             ( { model | pasteError = Just err, notice = Just err }, sfx "error", Stay )
+
+        OpenSnapshot ->
+            let
+                closed =
+                    setTab model.lastPartTab model
+            in
+            ( { closed
+                | snapshot = Snapshot.open { filename = slugifyFilename model.elementName ++ "-render.png" }
+                , cameraGlobe = BuilderCamera.close model.cameraGlobe
+                , moveMode = Nothing
+                , notice = Nothing
+              }
+            , Cmd.none
+            , Stay
+            )
+
+        SnapshotMsg sMsg ->
+            let
+                ( nextSnapshot, snapCmd ) =
+                    Snapshot.update
+                        { effects = GameSnapshot.effects
+                        , viewSize = { width = model.width, height = canvasHeight model }
+                        , buildScene =
+                            \_ ->
+                                Snapshot.viewportScene
+                                    { extraTriangles = []
+                                    , framesExtraTriangles = Nothing
+                                    }
+                                    model.studio.viewport
+                        , animMotion = Nothing
+                        }
+                        sMsg
+                        model.snapshot
+            in
+            ( { model | snapshot = nextSnapshot }, snapCmd, Stay )
 
         NoOp ->
             ( model, Cmd.none, Stay )
@@ -1327,6 +1391,7 @@ subscriptions model =
         , GamePorts.clipboardRead ClipboardPasted
         , GamePorts.clipboardReadFailed ClipboardFailed
         , Ports.thumbnailLoaded ThumbnailLoaded
+        , GameSnapshot.subscriptions SnapshotMsg model.snapshot
         , if model.activeTab == ImportBuildTab then
             Browser.Events.onKeyDown (Modal.modalKeyDecoder CloseOverlayTab)
 
@@ -1395,7 +1460,35 @@ tabDrawerHeight model tab =
 
 canvasHeight : Model -> Int
 canvasHeight model =
-    max 180 (model.height - tabDrawerHeight model model.activeTab)
+    if Snapshot.isOpen model.snapshot then
+        max 180 model.height
+
+    else
+        max 180 (model.height - tabDrawerHeight model model.activeTab)
+
+
+slugifyFilename : String -> String
+slugifyFilename raw =
+    let
+        clean : String
+        clean =
+            raw
+                |> String.trim
+                |> String.toLower
+                |> String.map
+                    (\ch ->
+                        if Char.isAlphaNum ch then
+                            ch
+
+                        else
+                            '-'
+                    )
+    in
+    if String.isEmpty clean then
+        "brick-city-lot"
+
+    else
+        clean
 
 
 {-| Current lot-local camera of the Element Editor.
@@ -1446,8 +1539,18 @@ viewInternal maybeBackdrop model =
         hasViolations =
             model.hasBoundsViolation
 
+        cameraOpen =
+            Snapshot.isOpen model.snapshot
+
         hasBackdrop =
-            maybeBackdrop /= Nothing
+            maybeBackdrop /= Nothing && not cameraOpen
+
+        hideForCamera node =
+            if cameraOpen then
+                text ""
+
+            else
+                node
     in
     div
         [ Attr.class
@@ -1472,15 +1575,22 @@ viewInternal maybeBackdrop model =
                     { width = model.width
                     , height = canvasHeight model
                     , backgroundEntities =
-                        case maybeBackdrop of
-                            Just fn ->
-                                fn
+                        if cameraOpen then
+                            \_ _ -> []
 
-                            Nothing ->
-                                \_ _ -> []
+                        else
+                            case maybeBackdrop of
+                                Just fn ->
+                                    fn
+
+                                Nothing ->
+                                    \_ _ -> []
                     , extraEntities =
                         \cam aspect ->
-                            if hasBackdrop then
+                            if cameraOpen then
+                                []
+
+                            else if hasBackdrop then
                                 LotGuide.inWorldEntities
                                     { heightPlates = measured.heightPlates
                                     , hasViolations = hasViolations
@@ -1499,36 +1609,52 @@ viewInternal maybeBackdrop model =
                     model.studio
                 )
             ]
-        , topBar model measured.heightPlates hasViolations
-        , noticeView model
-        , if BuilderCamera.isOpen model.cameraGlobe then
-            BuilderCamera.viewOverlay
-                { camera = model.studio.viewport.camera
-                , lightDirection = Core.lightDirection model.studio
-                , onPress = GlobePress
-                , onMove = GlobeMove
-                , onRelease = GlobeRelease
-                , onZoom = GlobeZoom
-                , onZoomDone = GlobeZoomDone
-                , onReset = FitView
-                , extras = []
-                , closeLabel = T.tr model.language "Close camera globe" "Sulje kamerapallo"
-                , onClose = CloseCameraGlobe
-                , bottomOffset = tabDrawerHeight model model.activeTab
-                }
+        , hideForCamera (topBar model measured.heightPlates hasViolations)
+        , hideForCamera (noticeView model)
+        , hideForCamera
+            (if BuilderCamera.isOpen model.cameraGlobe then
+                BuilderCamera.viewOverlay
+                    { camera = model.studio.viewport.camera
+                    , lightDirection = Core.lightDirection model.studio
+                    , onPress = GlobePress
+                    , onMove = GlobeMove
+                    , onRelease = GlobeRelease
+                    , onZoom = GlobeZoom
+                    , onZoomDone = GlobeZoomDone
+                    , onReset = FitView
+                    , extras =
+                        [ Button.icon
+                            { icon = Icon.feather "camera"
+                            , label = I18n.cameraTakeSnapshot model.language
+                            , shortcut = Nothing
+                            , pressed = Nothing
+                            , enabled = True
+                            , showLabel = False
+                            }
+                            OpenSnapshot
+                        ]
+                    , closeLabel = T.tr model.language "Close camera globe" "Sulje kamerapallo"
+                    , onClose = CloseCameraGlobe
+                    , bottomOffset = tabDrawerHeight model model.activeTab
+                    }
 
-          else
-            text ""
-        , bottomDock model
-        , case model.activeTab of
-            ImportBuildTab ->
-                viewImportModal model
-
-            LimitsTab ->
-                viewLimitsModal model measured
-
-            _ ->
+             else
                 text ""
+            )
+        , hideForCamera (bottomDock model)
+        , hideForCamera
+            (case model.activeTab of
+                ImportBuildTab ->
+                    viewImportModal model
+
+                LimitsTab ->
+                    viewLimitsModal model measured
+
+                _ ->
+                    text ""
+            )
+        , Html.map SnapshotMsg
+            (Snapshot.view model.language { width = model.width, height = canvasHeight model } model.snapshot)
         ]
 
 
@@ -1797,6 +1923,15 @@ topBar model heightPlates hasViolations =
                     , Attr.class "touch-target w-8 h-8 inline-flex items-center justify-center rounded-full text-slate-200 hover:bg-white/10 cursor-pointer transition-all"
                     ]
                     [ XboxHints.smallHintOrIcon model.xboxConnected BtnR3 (FeatherIcons.maximize |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml []) ]
+                , button
+                    [ Attr.type_ "button"
+                    , onClick OpenSnapshot
+                    , Attr.attribute "data-testid" "builder-render-button"
+                    , Attr.title (I18n.cameraTakeSnapshot lang)
+                    , Attr.attribute "aria-label" (I18n.cameraTakeSnapshot lang)
+                    , Attr.class "touch-target w-8 h-8 inline-flex items-center justify-center rounded-full text-slate-200 hover:bg-white/10 cursor-pointer transition-all"
+                    ]
+                    [ FeatherIcons.camera |> FeatherIcons.withSize 15 |> FeatherIcons.toHtml [] ]
                 ]
             , BuilderCamera.viewToggleButton
                 { open = BuilderCamera.isOpen model.cameraGlobe
@@ -3112,7 +3247,14 @@ handleGamepad pad edges model =
         yUpdated =
             { model | yButton = releasedY }
     in
-    if edges.start then
+    if Snapshot.isOpen model.snapshot then
+        if edges.b then
+            update (SnapshotMsg Snapshot.Close) model
+
+        else
+            stay model
+
+    else if edges.start then
         update Finish yUpdated
 
     else if edges.lb then

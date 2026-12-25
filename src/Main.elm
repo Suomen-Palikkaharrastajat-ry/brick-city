@@ -40,6 +40,7 @@ import Game.Gamepad as Gamepad
 import Game.PartLoading as PartLoading
 import Game.Ports as GamePorts
 import Game.Quality as Quality exposing (QualityMode(..), QualityTier)
+import Game.Snapshot as GameSnapshot
 import Html exposing (Html, div)
 import Html.Attributes as Attr
 import Http
@@ -56,6 +57,7 @@ import Pages.CityView as CityView exposing (CityMenuModal(..))
 import Pages.MainMenu as MainMenu exposing (MenuFocus(..), PreviewSource(..), SavedCitySummary)
 import Ports
 import Render.Camera as Camera exposing (Camera, Navigation(..))
+import Studio.Snapshot as Snapshot
 import Task
 import Time
 import UI.CameraGlobe as CameraGlobe
@@ -163,6 +165,7 @@ type alias Model =
     , simOverlay : SimOverlay
     , simMenuOpen : Bool
     , simCarry : Float
+    , snapshot : Snapshot.Model
     }
 
 
@@ -250,6 +253,8 @@ type Msg
     | QualityModeLoaded String
     | CycleQualityMode
     | QualityStepDown String
+    | OpenCitySnapshot
+    | CitySnapshotMsg Snapshot.Msg
 
 
 {-| Elm program entry point.
@@ -472,6 +477,7 @@ init flags =
             , simOverlay = NoOverlay
             , simMenuOpen = False
             , simCarry = 0
+            , snapshot = Snapshot.init
             }
 
         initialQualityMode =
@@ -1302,6 +1308,9 @@ updatePage msg model =
         HashChanged rawHash ->
             if isMenuHash rawHash then
                 let
+                    ( closedSnap, cancelSnapCmd ) =
+                        Snapshot.close GameSnapshot.effects model.snapshot
+
                     nextPreviewSrc =
                         if model.savedCity /= Nothing then
                             PreviewSaved
@@ -1315,18 +1324,25 @@ updatePage msg model =
                             , openModal = NoModal
                             , simMenuOpen = False
                             , builder = Nothing
+                            , snapshot = closedSnap
                             , menuPreviewSource = nextPreviewSrc
                         }
 
                     menuReset =
                         { updated | menuCamera = Render.resetCameraForCity (displayedMenuCity updated) updated.viewportHeight }
+
+                    ( refreshed, fetchCmd ) =
+                        refreshCityMeshes menuReset
                 in
-                refreshCityMeshes menuReset
+                ( refreshed, Cmd.batch [ fetchCmd, cancelSnapCmd ] )
 
             else if isCityRouteHash rawHash then
                 case model.savedCity of
                     Just saved ->
                         let
+                            ( closedSnap, cancelSnapCmd ) =
+                                Snapshot.close GameSnapshot.effects model.snapshot
+
                             updated =
                                 { model
                                     | viewMode = CityPage
@@ -1334,9 +1350,13 @@ updatePage msg model =
                                     , camera = Render.resetCameraForCity saved.city model.viewportHeight
                                     , selectedLot = openingLot model (defaultLotSelection saved.city)
                                     , openModal = NoModal
+                                    , snapshot = closedSnap
                                 }
+
+                            ( refreshed, fetchCmd ) =
+                                refreshCityMeshes updated
                         in
-                        refreshCityMeshes updated
+                        ( refreshed, Cmd.batch [ fetchCmd, cancelSnapCmd ] )
 
                     Nothing ->
                         ( { model | viewMode = MainMenuPage }, Cmd.none )
@@ -1345,7 +1365,16 @@ updatePage msg model =
                 ( model, Cmd.none )
 
         KeyDown key ->
-            updateHeldKey True key model
+            case Snapshot.handleEscape GameSnapshot.effects key model.snapshot of
+                Just ( closedSnap, cancelSnapCmd ) ->
+                    ( { model | snapshot = closedSnap }, cancelSnapCmd )
+
+                Nothing ->
+                    if Snapshot.isOpen model.snapshot && not (Snapshot.isFraming model.snapshot) then
+                        ( model, Cmd.none )
+
+                    else
+                        updateHeldKey True key model
 
         KeyUp key ->
             updateHeldKey False key model
@@ -1589,6 +1618,9 @@ updatePage msg model =
 
         ReturnToMainMenu ->
             let
+                ( closedSnap, cancelSnapCmd ) =
+                    Snapshot.close GameSnapshot.effects model.snapshot
+
                 nextPreviewSrc =
                     if model.savedCity /= Nothing then
                         PreviewSaved
@@ -1602,6 +1634,7 @@ updatePage msg model =
                         , openModal = NoModal
                         , simMenuOpen = False
                         , builder = Nothing
+                        , snapshot = closedSnap
                         , menuPreviewSource = nextPreviewSrc
                     }
 
@@ -1618,7 +1651,7 @@ updatePage msg model =
                     else
                         Cmd.none
             in
-            ( refreshed, Cmd.batch [ fetchCmd, hashCmd ] )
+            ( refreshed, Cmd.batch [ fetchCmd, hashCmd, cancelSnapCmd ] )
 
         MenuHostRoom ->
             let
@@ -1732,35 +1765,42 @@ updatePage msg model =
             )
 
         CanvasPointerDown pointerId x y btn shift ->
-            let
-                pointers =
-                    Dict.insert pointerId ( x, y ) model.canvasPointers
-            in
-            case Dict.values pointers of
-                [ _ ] ->
-                    ( { model
-                        | camera = Camera.onMouseDown x y model.camera
-                        , canvasDrag = Orbiting { startX = x, startY = y, travel = 0, pan = btn /= 0 || shift }
-                        , canvasPointers = pointers
-                      }
-                    , Cmd.none
-                    )
+            if Snapshot.isOpen model.snapshot && not (Snapshot.isFraming model.snapshot) then
+                ( model, Cmd.none )
 
-                [ a, b ] ->
-                    -- The second finger turns the drag into a pinch.
-                    ( { model
-                        | camera = Camera.onMouseUp model.camera
-                        , canvasDrag = Pinching (pinchOf a b)
-                        , canvasPointers = pointers
-                      }
-                    , Cmd.none
-                    )
+            else
+                let
+                    pointers =
+                        Dict.insert pointerId ( x, y ) model.canvasPointers
+                in
+                case Dict.values pointers of
+                    [ _ ] ->
+                        ( { model
+                            | camera = Camera.onMouseDown x y model.camera
+                            , canvasDrag = Orbiting { startX = x, startY = y, travel = 0, pan = btn /= 0 || shift }
+                            , canvasPointers = pointers
+                          }
+                        , Cmd.none
+                        )
 
-                _ ->
-                    ( { model | canvasPointers = pointers }, Cmd.none )
+                    [ a, b ] ->
+                        -- The second finger turns the drag into a pinch.
+                        ( { model
+                            | camera = Camera.onMouseUp model.camera
+                            , canvasDrag = Pinching (pinchOf a b)
+                            , canvasPointers = pointers
+                          }
+                        , Cmd.none
+                        )
+
+                    _ ->
+                        ( { model | canvasPointers = pointers }, Cmd.none )
 
         CanvasPointerMove pointerId x y ->
-            if Dict.member pointerId model.canvasPointers then
+            if Snapshot.isOpen model.snapshot && not (Snapshot.isFraming model.snapshot) then
+                ( model, Cmd.none )
+
+            else if Dict.member pointerId model.canvasPointers then
                 let
                     pointers =
                         Dict.insert pointerId ( x, y ) model.canvasPointers
@@ -1819,7 +1859,7 @@ updatePage msg model =
                     NoCanvasDrag ->
                         ( { model | canvasPointers = pointers }, Cmd.none )
 
-            else if Dict.isEmpty model.canvasPointers then
+            else if Dict.isEmpty model.canvasPointers && not (Snapshot.isOpen model.snapshot) then
                 -- A mouse moving with no button held: hover.
                 ( { model | hoveredLot = Render.pickLotAt model.camera model.viewportWidth model.viewportHeight x y model.city }
                 , Cmd.none
@@ -1829,65 +1869,77 @@ updatePage msg model =
                 ( model, Cmd.none )
 
         CanvasPointerUp pointerId x y ->
-            case ( model.canvasDrag, Dict.member pointerId model.canvasPointers ) of
-                ( Orbiting drag, True ) ->
-                    let
-                        clicked =
-                            drag.travel < 6.0
+            if Snapshot.isOpen model.snapshot then
+                ( releaseCanvasPointer pointerId model, Cmd.none )
 
-                        picked =
-                            if clicked then
-                                Render.pickLotAt model.camera model.viewportWidth model.viewportHeight x y model.city
+            else
+                case ( model.canvasDrag, Dict.member pointerId model.canvasPointers ) of
+                    ( Orbiting drag, True ) ->
+                        let
+                            clicked =
+                                drag.travel < 6.0
 
-                            else
-                                model.selectedLot
+                            picked =
+                                if clicked then
+                                    Render.pickLotAt model.camera model.viewportWidth model.viewportHeight x y model.city
 
-                        focusCmd =
-                            if clicked then
-                                Ports.sendLotFocus (Persistence.encodeLotFocus picked)
+                                else
+                                    model.selectedLot
 
-                            else
-                                Cmd.none
-                    in
-                    ( { model
-                        | camera = Camera.onMouseUp model.camera
-                        , canvasDrag = NoCanvasDrag
-                        , canvasPointers = Dict.remove pointerId model.canvasPointers
-                        , selectedLot = picked
-                        , showLotTemplates =
-                            if clicked && picked /= model.selectedLot then
-                                False
+                            focusCmd =
+                                if clicked then
+                                    Ports.sendLotFocus (Persistence.encodeLotFocus picked)
 
-                            else
-                                model.showLotTemplates
-                      }
-                    , focusCmd
-                    )
+                                else
+                                    Cmd.none
+                        in
+                        ( { model
+                            | camera = Camera.onMouseUp model.camera
+                            , canvasDrag = NoCanvasDrag
+                            , canvasPointers = Dict.remove pointerId model.canvasPointers
+                            , selectedLot = picked
+                            , showLotTemplates =
+                                if clicked && picked /= model.selectedLot then
+                                    False
 
-                _ ->
-                    ( releaseCanvasPointer pointerId model, Cmd.none )
+                                else
+                                    model.showLotTemplates
+                          }
+                        , focusCmd
+                        )
+
+                    _ ->
+                        ( releaseCanvasPointer pointerId model, Cmd.none )
 
         CanvasPointerCancel pointerId ->
             ( releaseCanvasPointer pointerId model, Cmd.none )
 
         CanvasDoubleClick x y ->
-            case Render.pickLotAt model.camera model.viewportWidth model.viewportHeight x y model.city of
-                Just coord ->
-                    openEditorForLot coord { model | selectedLot = Just coord }
+            if Snapshot.isOpen model.snapshot then
+                ( model, Cmd.none )
 
-                Nothing ->
-                    ( model, Cmd.none )
+            else
+                case Render.pickLotAt model.camera model.viewportWidth model.viewportHeight x y model.city of
+                    Just coord ->
+                        openEditorForLot coord { model | selectedLot = Just coord }
+
+                    Nothing ->
+                        ( model, Cmd.none )
 
         CanvasWheel dy ->
-            let
-                nextCam =
-                    if model.camera.navigation == Walk then
-                        Camera.dollyBy (-dy * 0.4) model.camera
+            if Snapshot.isOpen model.snapshot && not (Snapshot.isFraming model.snapshot) then
+                ( model, Cmd.none )
 
-                    else
-                        Camera.onWheel dy model.camera
-            in
-            ( { model | camera = nextCam }, Cmd.none )
+            else
+                let
+                    nextCam =
+                        if model.camera.navigation == Walk then
+                            Camera.dollyBy (-dy * 0.4) model.camera
+
+                        else
+                            Camera.onWheel dy model.camera
+                in
+                ( { model | camera = nextCam }, Cmd.none )
 
         GlobePress pt ->
             ( { model | globeDrag = Just (CameraGlobe.startDrag model.camera pt) }, Cmd.none )
@@ -1923,13 +1975,11 @@ updatePage msg model =
 
         GlobeZoom level ->
             let
-                cam =
-                    model.camera
-
-                dist =
-                    CameraGlobe.wheelDeltaForZoom cam level
+                delta : Float
+                delta =
+                    CameraGlobe.wheelDeltaForZoom model.camera level
             in
-            ( { model | camera = { cam | distance = dist } }, Cmd.none )
+            ( { model | camera = Camera.onWheel delta model.camera }, Cmd.none )
 
         GlobeZoomDone ->
             ( model, Cmd.none )
@@ -2500,6 +2550,37 @@ updatePage msg model =
         GamepadUpdated raw ->
             handleGamepadUpdate raw model
 
+        OpenCitySnapshot ->
+            ( { model
+                | snapshot = Snapshot.open { filename = slugify model.city.cityName ++ "-render.png" }
+                , openModal = NoModal
+                , simMenuOpen = False
+                , hoveredLot = Nothing
+                , globeDrag = Nothing
+              }
+            , Cmd.none
+            )
+
+        CitySnapshotMsg sMsg ->
+            let
+                ( nextSnapshot, snapCmd ) =
+                    Snapshot.update
+                        { effects = GameSnapshot.effects
+                        , viewSize = { width = model.viewportWidth, height = model.viewportHeight }
+                        , buildScene =
+                            \_ ->
+                                { camera = model.camera
+                                , lightDirection = Just Render.citySunDir
+                                , triangles = Render.citySnapshotTriangles model.city model.partCache model.meshes
+                                , framesExtraTriangles = Nothing
+                                }
+                        , animMotion = Nothing
+                        }
+                        sMsg
+                        model.snapshot
+            in
+            ( { model | snapshot = nextSnapshot }, snapCmd )
+
 
 applyBuildOutcome : Build.Model -> Cmd Build.Msg -> Build.Outcome -> Model -> ( Model, Cmd Msg )
 applyBuildOutcome nextBuild buildCmd outcome model =
@@ -2793,8 +2874,19 @@ handleGamepadUpdate raw model =
                     ( m1, Cmd.none )
 
             _ ->
-                case m1.openModal of
-                    CityView.NoModal ->
+                case ( Snapshot.isOpen m1.snapshot, m1.openModal ) of
+                    ( True, _ ) ->
+                        if edges.b then
+                            let
+                                ( closedSnap, cancelSnapCmd ) =
+                                    Snapshot.close GameSnapshot.effects m1.snapshot
+                            in
+                            ( { m1 | snapshot = closedSnap }, cancelSnapCmd )
+
+                        else
+                            ( m1, Cmd.none )
+
+                    ( False, CityView.NoModal ) ->
                         if m1.showLotTemplates then
                             let
                                 totalTmpl =
@@ -2929,7 +3021,7 @@ handleGamepadUpdate raw model =
                             else
                                 ( m1, Cmd.none )
 
-                    modalTab ->
+                    ( False, modalTab ) ->
                         let
                             itemCount =
                                 if modalTab == CityFileModal then
@@ -3140,6 +3232,9 @@ defaultLotSelection city =
 openEditorWithDocument : LotCoord -> String -> Document -> Model -> ( Model, Cmd Msg )
 openEditorWithDocument coord title doc model =
     let
+        ( closedSnap, cancelSnapCmd ) =
+            Snapshot.close GameSnapshot.effects model.snapshot
+
         existingRot =
             Dict.get ( coord.row, coord.col ) model.city.lots
                 |> Maybe.map .rotation
@@ -3170,6 +3265,7 @@ openEditorWithDocument coord title doc model =
     in
     ( { model
         | viewMode = LotEditorPage
+        , snapshot = closedSnap
         , builder =
             Just
                 (buildModel
@@ -3183,13 +3279,16 @@ openEditorWithDocument coord title doc model =
                         }
                 )
       }
-    , Cmd.batch [ Cmd.map BuildMsg buildCmd, Ports.sendLotFocus (Persistence.encodeLotFocus (Just coord)) ]
+    , Cmd.batch [ Cmd.map BuildMsg buildCmd, Ports.sendLotFocus (Persistence.encodeLotFocus (Just coord)), cancelSnapCmd ]
     )
 
 
 openEditorForLot : LotCoord -> Model -> ( Model, Cmd Msg )
 openEditorForLot coord model =
     let
+        ( closedSnap, cancelSnapCmd ) =
+            Snapshot.close GameSnapshot.effects model.snapshot
+
         existing =
             Dict.get ( coord.row, coord.col ) model.city.lots
 
@@ -3236,6 +3335,7 @@ openEditorForLot coord model =
     ( { model
         | viewMode = LotEditorPage
         , simMenuOpen = False
+        , snapshot = closedSnap
         , builder =
             Just
                 (buildModel
@@ -3249,7 +3349,7 @@ openEditorForLot coord model =
                         }
                 )
       }
-    , Cmd.batch [ Cmd.map BuildMsg buildCmd, Ports.sendLotFocus (Persistence.encodeLotFocus (Just coord)) ]
+    , Cmd.batch [ Cmd.map BuildMsg buildCmd, Ports.sendLotFocus (Persistence.encodeLotFocus (Just coord)), cancelSnapCmd ]
     )
 
 
@@ -3525,6 +3625,7 @@ view model =
                 , modalCursor = model.modalCursor
                 , simOverlay = model.simOverlay
                 , simMenuOpen = model.simMenuOpen
+                , snapshot = model.snapshot
                 , actions =
                     { onOpenMainMenu = ReturnToMainMenu
                     , onCityNameChanged = CityNameChanged
@@ -3568,6 +3669,8 @@ view model =
                     , onCycleSimOverlay = CycleSimOverlay
                     , onTakeSimLoan = TakeSimLoan
                     , onToggleSimMenu = ToggleSimMenu
+                    , onOpenSnapshot = OpenCitySnapshot
+                    , onSnapshotMsg = CitySnapshotMsg
                     }
                 }
 
@@ -3590,6 +3693,7 @@ subscriptions model =
         , Ports.cityRemoteLotUpdated RemoteLotUpdated
         , Ports.cityRoomError RoomError
         , Ports.cityJsonImported JsonImported
+        , GameSnapshot.subscriptions CitySnapshotMsg model.snapshot
         , case ( model.viewMode, model.builder ) of
             ( LotEditorPage, Just build ) ->
                 Sub.map BuildMsg (Build.subscriptions build)

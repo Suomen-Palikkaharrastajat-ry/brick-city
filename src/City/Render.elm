@@ -2,6 +2,8 @@ module City.Render exposing
     ( buildCityEntities
     , cityGroundEntity
     , citySceneRadius
+    , citySnapshotTriangles
+    , citySunDir
     , isTopDownCamera
     , lotCameraFromWorld
     , lotDetailFor
@@ -59,6 +61,7 @@ import Html.Attributes as Attr
 import Html.Events
 import Html.Keyed as Keyed
 import Json.Decode as Decode
+import LDraw.Resolve exposing (PartCache)
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
 import Math.Vector4 as Vec4 exposing (Vec4, vec4)
@@ -171,9 +174,60 @@ cityStyle =
     Style.clampStyle Style.defaultStyle
 
 
+{-| Directional sun vector shared between the live WebGL city shader and
+the offline path tracer.
+-}
 citySunDir : Vec3
 citySunDir =
     Vec3.normalize (vec3 0.55 0.8 0.45)
+
+
+{-| Flatten every occupied and open 8x8 lot in `city` into the path tracer's
+flat 14-float-per-triangle render-space format (`Render.Snapshot`).
+-}
+citySnapshotTriangles : CityGrid -> PartCache -> MeshCache -> List Float
+citySnapshotTriangles city partCache meshes =
+    let
+        step : Int -> Int -> List Float -> List Float
+        step r c acc =
+            if r < 0 then
+                acc
+
+            else if c < 0 then
+                step (r - 1) (city.cols - 1) acc
+
+            else
+                let
+                    coord : LotCoord
+                    coord =
+                        LotCoord r c
+
+                    center : { x : Float, z : Float }
+                    center =
+                        Bounds.lotWorldCenter city.cols city.rows coord
+
+                    nextAcc : List Float
+                    nextAcc =
+                        case Dict.get ( r, c ) city.lots of
+                            Just el ->
+                                Mesh.appendDocumentSnapshotTriangles
+                                    (lotModelMatrix center.x center.z el.rotation)
+                                    el.document
+                                    partCache
+                                    meshes
+                                    acc
+
+                            Nothing ->
+                                Mesh.appendDocumentSnapshotTriangles
+                                    (lotModelMatrix center.x center.z 0)
+                                    Mesh.emptyLotDocument
+                                    partCache
+                                    meshes
+                                    acc
+                in
+                step r (c - 1) nextAcc
+    in
+    step (city.rows - 1) (city.cols - 1) []
 
 
 fovHalfTan : Float
